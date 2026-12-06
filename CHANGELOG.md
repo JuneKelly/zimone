@@ -4,6 +4,13 @@ What each version of the plugin gave its users. Installed users get a change onl
 `version` in `plugins/zimone/.claude-plugin/plugin.json` is bumped; see the `version-bump` skill.
 Add an entry with each bump.
 
+## 0.6.0
+
+- **Collapsible check responses.** Each "Check your understanding" box has a Hide/Show responses
+  link, so a long thread of attempts no longer interrupts the unit when you scroll back to reread.
+  The answer form and any waiting status stay visible.
+- Fixes from the 0.5.0 live tutoring test.
+
 ## 0.5.0
 
 - **Workbooks and units.** What were books and chapters are now workbooks and units:

@@ -243,7 +243,8 @@ async function main() {
         else if (t.anchor.quote) what = `passage in #${t.anchor.block}: "${t.anchor.quote.length > 40 ? `${t.anchor.quote.slice(0, 40)}…` : t.anchor.quote}"`;
         else what = `${blocks.get(t.anchor.block)?.type ?? 'block (no longer in the unit)'} #${t.anchor.block}`;
         const state = t.anchor ? ` — ${t.state ?? 'open'}` : '';
-        console.log(`${t.id} — ${what}${state} — ${t.status} — ${t.messages.length} message${t.messages.length === 1 ? "" : "s"}`);
+        const pending = t.status === 'answered' ? '' : ' — event pending';
+        console.log(`${t.id} — ${what}${state} — ${t.messages.length} message${t.messages.length === 1 ? '' : 's'}${pending}`);
       }
       return;
     }

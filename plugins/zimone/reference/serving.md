@@ -132,9 +132,10 @@ with a new summary when it has run its course.
 Fields: `thread_id, unit, block, block_type, block_attrs, state`. The user resolved a thread; in
 the page, only a check can be resolved, with its Resolve button. They want to move on, so don't
 ask them to continue. Run `$ZIMONE thread` if you need the conversation, then write the summary
-with `$ZIMONE resolve <workbook> <thread_id>`, as in step 4 above. That also handles the event.
-If they never made a real attempt, say so in the summary ("**Not attempted.** …"). Update
-`learner.md` as for an attempt.
+with `$ZIMONE resolve <workbook> <thread_id>`, as in step 4 above. The summary is your reply:
+it handles the event, so don't also `reply`. If they moved on before you had explained the
+answer, end the summary with it in a sentence or two. If they never made a real attempt, say so
+("**Not attempted.** …"). Update `learner.md` as for an attempt.
 
 ### `unit_state`
 
@@ -144,8 +145,11 @@ unit takes a while, so step 2's `post` is your "it's coming" message, and the `r
 comes when the unit is ready.
 
 1. **Resolve every check still open in the unit.** `$ZIMONE threads <workbook> --unit <unit>`
-   lists its threads; resolve each `check` thread that is `open`, as in step 4 of the check
-   conversation. Its summary is part of the record the next unit is planned from.
+   lists its threads, one per line: id, what it's about, `open` or `resolved`, and the message
+   count, with `event pending` if an event for it is still unhandled. Resolve each `check` thread
+   that is `open`, as in step 4 of the check conversation (handle its pending events first). Its
+   summary is part of the record the next unit is planned from. A check with no thread was never
+   attempted: there's nothing to resolve, but note it in `learner.md`.
    Then review `learner.md` (this unit's checks and inquiries) against `plan.md`.
 2. `post` into that unit's thread, in one or two sentences, what the next unit will do
    differently because of how this one went, or that it'll follow the plan as is.

@@ -116,7 +116,9 @@ document.getElementById('cx-compose').requestSubmit();
 Useful state: `#cx-conn` (header status: `live`, `zimone away`, `disconnected`), `#cx-threads`
 rows (`.cx-thread`, `data-key` naming the conversation) while the list shows, `#cx-view` and
 `#cx-back` while a conversation is open, `.cx-status` (waiting text), and `.cx-check-foot` inside
-a check (its button, status and summary). Reload the page after editing `zimone.js` or
+a check (its button, status and summary). The contents rail is `#cx-rail`: `cx-rail-open` while
+expanded, `.cx-current` on the current section's row, and `data-state` (`open`, `active`,
+`resolved`) on each check's link. Reload the page after editing `zimone.js` or
 `zimone.css`; the server sends them with `no-store`.
 
 If the built-in browser isn't available, drive headless Chrome over the DevTools protocol, as

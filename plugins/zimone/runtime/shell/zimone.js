@@ -12,6 +12,8 @@ const els = {
   sideScroll: $('cx-side-scroll'),
   banner: $('cx-banner'),
   content: $('cx-content'),
+  rail: $('cx-rail'),
+  railList: $('cx-rail-list'),
   finish: $('cx-finish'),
   finishBtn: $('cx-finish-btn'),
   finishNote: $('cx-finish-note'),
@@ -601,6 +603,7 @@ function renderSide() {
   } else renderList();
   sc.scrollTop = v && atEnd ? sc.scrollHeight : top;
   renderCheckBoxes();
+  renderRailChecks();
   setActive();
 }
 
@@ -673,6 +676,200 @@ function renderCheckBoxes() {
   }
 }
 
+// ---------------------------------------------------------------- contents rail
+
+// The unit's headings and checks as a strip of marks in the left margin, the section on screen
+// highlighted. Hovering or tabbing in expands it into a list of links; on touch, a tap on the strip
+// expands it. Hidden for a unit with no `##` heading.
+const RAIL_OPEN_DELAY = 120;
+const RAIL_CLOSE_DELAY = 300;
+// target: the block last jumped to, kept as the current section until the reader scrolls (a short
+// last section can't scroll to the top, so the usual rule would pick the one after it).
+const rail = { items: [], open: false, hovering: false, pressing: false, pointer: 'mouse', openTimer: 0, closeTimer: 0, frame: 0, target: null };
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const CHECK_STATUS = { open: 'Check, not answered: ', active: 'Check, in conversation: ', resolved: 'Check, resolved: ' };
+
+// Rebuilt when a unit (re)loads. A live update leaves an open rail open, with focus where it was.
+function buildRail() {
+  const items = [];
+  // Glosses and invalid blocks render their Markdown directly inside, so a heading there is no section.
+  for (const b of els.content.querySelectorAll(':scope > [data-block-id]:not(.cx-gloss, .cx-invalid)')) {
+    const h = b.querySelector(':scope > h1, :scope > h2, :scope > h3');
+    const q = b.classList.contains('cx-check') ? b.querySelector(':scope > .cx-check-q') : null;
+    if (h) items.push({ id: b.dataset.blockId, kind: h.localName, text: oneLine(h.textContent) });
+    else if (q) items.push({ id: b.dataset.blockId, kind: 'check', text: oneLine(q.textContent) });
+  }
+  if (JSON.stringify(items) !== JSON.stringify(rail.items)) {
+    const focused = els.rail.contains(document.activeElement) ? document.activeElement.dataset.block : null;
+    rail.items = items;
+    const show = items.some((i) => i.kind === 'h2');
+    els.rail.hidden = !show;
+    document.body.classList.toggle('cx-has-rail', show);
+    els.railList.replaceChildren(...(show ? items.map(railRow) : []));
+    els.rail.style.setProperty('--rail-n', String(items.length));
+    if (!show) closeRail();
+    if (focused) els.railList.querySelector(`a[data-block="${CSS.escape(focused)}"]`)?.focus();
+  }
+  if (rail.target && !items.some((i) => i.id === rail.target)) rail.target = null;
+  renderRailChecks();
+  updateRailCurrent();
+}
+
+function railRow(item) {
+  return el(
+    'li',
+    { class: `cx-rail-item cx-rail-${item.kind}` },
+    el(
+      'a',
+      { href: `#${item.id}`, 'data-block': item.id },
+      el('span', { class: 'cx-rail-mark', 'aria-hidden': 'true' }),
+      el('span', { class: 'cx-rail-text' }, item.kind === 'check' ? el('span', { class: 'cx-sr' }) : null, document.createTextNode(item.text)),
+    ),
+  );
+}
+
+// A check's dot: hollow until answered, accent while its conversation is open, green once resolved.
+function renderRailChecks() {
+  for (const a of els.railList.querySelectorAll('.cx-rail-check > a')) {
+    const t = viewThread({ type: 'block', block: a.dataset.block });
+    const s = !t?.messages.some((m) => m.role === 'user') ? 'open' : t.state === 'resolved' ? 'resolved' : 'active';
+    if (a.dataset.state === s) continue;
+    a.dataset.state = s;
+    a.querySelector('.cx-sr').textContent = CHECK_STATUS[s];
+  }
+}
+
+// The current section is the last heading above a line a quarter of the way down the reading
+// area; at the end of the page, the last heading on screen.
+function updateRailCurrent() {
+  if (els.rail.hidden) return;
+  const headerBottom = document.querySelector('.cx-top').getBoundingClientRect().bottom;
+  const line = headerBottom + (window.innerHeight - headerBottom) / 4;
+  const doc = document.documentElement;
+  const atEnd = doc.scrollHeight > window.innerHeight && window.scrollY + window.innerHeight >= doc.scrollHeight - 2;
+  let current = null;
+  for (const item of rail.items) {
+    if (item.kind === 'check') continue;
+    const top = blockEl(item.id).getBoundingClientRect().top;
+    if (current === null || top <= line || (atEnd && top < window.innerHeight)) current = item.id;
+  }
+  if (rail.target) {
+    const top = blockEl(rail.target).getBoundingClientRect().top;
+    if (top >= headerBottom - 1 && top < window.innerHeight) current = rail.target;
+  }
+  for (const a of els.railList.querySelectorAll('a')) {
+    const on = a.dataset.block === current;
+    a.parentElement.classList.toggle('cx-current', on);
+    if (on) a.setAttribute('aria-current', 'location');
+    else a.removeAttribute('aria-current');
+  }
+}
+
+function scheduleRailCurrent() {
+  if (!rail.frame) rail.frame = requestAnimationFrame(() => ((rail.frame = 0), updateRailCurrent()));
+}
+
+function openRail() {
+  clearTimeout(rail.openTimer);
+  clearTimeout(rail.closeTimer);
+  if (rail.open || els.rail.hidden) return;
+  rail.open = true;
+  els.rail.classList.add('cx-rail-open');
+  // A list taller than the screen scrolls; start it at the current section.
+  const cur = els.railList.querySelector('.cx-current');
+  if (cur && els.rail.scrollHeight > els.rail.clientHeight) els.rail.scrollTop = cur.offsetTop - els.rail.clientHeight / 2;
+}
+
+function closeRail() {
+  clearTimeout(rail.openTimer);
+  clearTimeout(rail.closeTimer);
+  if (!rail.open) return;
+  rail.open = false;
+  els.rail.classList.remove('cx-rail-open');
+  els.rail.scrollTop = 0;
+}
+
+// The block a #fragment names, or null if there's none or it isn't valid percent-encoding.
+function hashBlockId() {
+  try {
+    return decodeURIComponent(location.hash.slice(1)) || null;
+  } catch {
+    return null; // a hand-typed or truncated link: nothing to scroll to
+  }
+}
+
+// Scrolls to a heading or check and flashes it. From the keyboard, focus moves there too.
+function goToBlock(id, { smooth = true, focus = false } = {}) {
+  const b = blockEl(id);
+  if (!b) return;
+  rail.target = rail.items.some((i) => i.id === id && i.kind !== 'check') ? id : null;
+  b.scrollIntoView({ behavior: smooth && !reducedMotion.matches ? 'smooth' : 'auto', block: 'start' });
+  b.classList.remove('cx-flash');
+  void b.offsetWidth; // restart the animation
+  b.classList.add('cx-flash');
+  if (focus) {
+    b.tabIndex = -1;
+    b.focus({ preventScroll: true });
+  }
+}
+
+// A press inside the rail can move focus to the page (a tap on the panel's padding): not a reason to close.
+els.rail.addEventListener('pointerdown', (ev) => {
+  rail.pointer = ev.pointerType;
+  rail.pressing = true;
+});
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => (rail.pressing = false), true);
+els.rail.addEventListener('pointerenter', (ev) => {
+  if (ev.pointerType === 'touch') return;
+  rail.hovering = true;
+  clearTimeout(rail.closeTimer);
+  if (!rail.open) rail.openTimer = setTimeout(openRail, RAIL_OPEN_DELAY);
+});
+els.rail.addEventListener('pointerleave', (ev) => {
+  if (ev.pointerType === 'touch') return;
+  rail.hovering = false;
+  clearTimeout(rail.openTimer);
+  if (els.rail.querySelector(':focus-visible')) return; // the keyboard is still in the list
+  rail.closeTimer = setTimeout(closeRail, RAIL_CLOSE_DELAY);
+});
+// Opens for keyboard focus only: a tap or click also focuses a link, and the click decides those.
+els.rail.addEventListener('focusin', (ev) => ev.target.matches(':focus-visible') && openRail());
+els.rail.addEventListener('focusout', (ev) => {
+  if (!rail.hovering && !rail.pressing && !els.rail.contains(ev.relatedTarget)) closeRail();
+});
+els.rail.addEventListener('click', (ev) => {
+  const a = ev.target.closest('a[data-block]');
+  const keyboard = ev.detail === 0;
+  const touch = !keyboard && rail.pointer !== 'mouse';
+  // A tap on the closed strip only opens it: its marks are too small to aim at.
+  if (!rail.open && !keyboard && (touch || !a)) {
+    ev.preventDefault();
+    a?.blur();
+    openRail();
+    return;
+  }
+  if (!a || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return; // let the browser open it elsewhere
+  ev.preventDefault();
+  if (!keyboard) a.blur();
+  if (touch) closeRail();
+  goToBlock(a.dataset.block, { focus: keyboard });
+});
+document.addEventListener('pointerdown', (ev) => {
+  if (rail.open && !els.rail.contains(ev.target)) closeRail();
+});
+// The reader scrolling on their own ends a jump's hold on the current section.
+for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) {
+  window.addEventListener(type, () => (rail.target = null), { capture: true, passive: true });
+}
+els.content.addEventListener('animationend', (ev) => ev.target.classList.remove('cx-flash'));
+// A link to a section of the unit on screen only changes the hash.
+window.addEventListener('hashchange', () => {
+  const id = hashBlockId();
+  if (state.unitId && id) goToBlock(id);
+});
+window.addEventListener('scroll', scheduleRailCurrent, { passive: true });
+window.addEventListener('resize', scheduleRailCurrent);
+
 // ---------------------------------------------------------------- views
 
 function scrollAnchor() {
@@ -710,6 +907,7 @@ async function loadUnit(id, { preserve = false } = {}) {
     els.banner.hidden = false;
     els.banner.textContent = err.message;
     els.content.replaceChildren();
+    buildRail();
     els.finish.hidden = true;
     return;
   }
@@ -734,6 +932,7 @@ async function loadUnit(id, { preserve = false } = {}) {
   for (const t of threads) state.anchors.set(t.id, applyMark(t));
   if (!viewStillValid(state.view)) state.view = null;
   renderSide();
+  buildRail();
 
   renderPager(unit);
   els.finish.hidden = false;
@@ -744,7 +943,11 @@ async function loadUnit(id, { preserve = false } = {}) {
   if (anchor) {
     const n = blockEl(anchor.id);
     if (n) window.scrollBy(0, n.getBoundingClientRect().top - anchor.top);
+  } else if (!preserve && hashBlockId()) {
+    // A link to a section, such as one opened from the contents rail in a new tab.
+    goToBlock(hashBlockId(), { smooth: false });
   }
+  updateRailCurrent();
 }
 
 async function loadToc() {
@@ -866,10 +1069,15 @@ els.closeSide.addEventListener('click', () => {
   setActive();
   els.toggle.focus();
 });
-// Esc goes back from a conversation to the list, then closes the sidebar. In a text field it only
-// leaves the field (the message box blurs itself).
+// Esc closes the contents rail if it's open; otherwise it goes back from a conversation to the
+// list, then closes the sidebar. In a text field it only leaves the field (the message box blurs
+// itself).
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Escape' || (ev.target instanceof Element && ev.target.closest('textarea, input:not([type=radio])'))) return;
+  if (rail.open) {
+    closeRail(); // focus stays on its link, so the keyboard keeps its place
+    return;
+  }
   if (!sideOpen()) return;
   if (state.view && state.unitId) els.back.click();
   else els.closeSide.click();

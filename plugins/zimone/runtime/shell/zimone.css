@@ -62,6 +62,8 @@ button, textarea, input { font: inherit; color: inherit; }
 #cx-toggle-side[aria-expanded="true"] { background: var(--accent-soft); }
 
 /* Layout */
+body { --main-w: calc(100vw - var(--side-w)); } /* the reading area's width, for the contents rail */
+body.cx-side-closed { --main-w: 100vw; }
 .cx-layout { display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w); min-height: calc(100vh - 45px); }
 .cx-main { padding: 40px 32px 80px; }
 .cx-content, .cx-pager, .cx-finish, .cx-banner { max-width: 40rem; margin-left: auto; margin-right: auto; }
@@ -84,7 +86,10 @@ button, textarea, input { font: inherit; color: inherit; }
 .cx-content hr { border: 0; border-top: 1px solid var(--rule); margin: 2em 0; }
 .cx-block { position: relative; scroll-margin-top: 70px; }
 .cx-block.cx-flash { animation: cx-flash 1.6s ease-out; }
-@keyframes cx-flash { from { background: var(--accent-soft); } to { background: transparent; } }
+/* No "to" keyframe: it fades back to the block's own background (a check's is not transparent). */
+@keyframes cx-flash { from { background-color: var(--accent-soft); } }
+.cx-block[tabindex="-1"]:focus { outline: none; } /* focused by the contents rail, shown by the flash */
+.cx-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cx-invalid { outline: 2px dashed var(--bad); outline-offset: 4px; }
 
 mark.cx-mark { background: var(--mark); color: inherit; border-bottom: 2px solid var(--accent); cursor: pointer; padding: 0; }
@@ -246,6 +251,54 @@ body.cx-side-closed .cx-side { display: none; }
 .cx-toc .cx-pending { color: var(--muted); }
 .cx-toc .cx-tag { font-family: var(--sans); font-size: 12px; color: var(--muted); margin-left: 6px; }
 
+/* Contents rail: the unit's headings and checks as marks in the left margin, about 40px left of
+   the text; expanded into a list of links on hover, keyboard focus or tap. */
+.cx-rail {
+  --rail-max: calc(100vh - 45px - 32px);
+  --rail-row: min(12px, (var(--rail-max) - 14px) / var(--rail-n, 1)); /* rows shrink so every mark fits */
+  --rail-h1: 20px; --rail-h2: 14px; --rail-h3: 8px; --rail-dot: 6px;
+  position: fixed; z-index: 15; top: calc(45px + (100vh - 45px) / 2); transform: translateY(-50%);
+  left: max(4px, calc((var(--main-w) - 40rem) / 2 - 64px)); width: 26px;
+  max-height: var(--rail-max); overflow: hidden;
+  padding: 6px 2px; font-family: var(--sans); border: 1px solid transparent;
+}
+.cx-rail ol { list-style: none; margin: 0; padding: 0; }
+.cx-rail a { display: flex; align-items: center; gap: 8px; height: var(--rail-row); color: var(--muted); text-decoration: none; }
+.cx-rail-mark { flex: none; width: var(--rail-h2); height: 2px; border-radius: 1px; background: currentColor; opacity: 0.75; }
+.cx-rail-h1 .cx-rail-mark { width: var(--rail-h1); }
+.cx-rail-h3 .cx-rail-mark { width: var(--rail-h3); }
+@media (hover: hover) { .cx-rail a:hover .cx-rail-mark { opacity: 1; } }
+.cx-rail .cx-current .cx-rail-mark { background: var(--accent); opacity: 1; }
+.cx-rail-check .cx-rail-mark { width: var(--rail-dot); height: var(--rail-dot); border-radius: 50%; background: none; border: 1.5px solid currentColor; opacity: 1; }
+.cx-rail-check [data-state="active"] .cx-rail-mark { background: var(--accent); border-color: var(--accent); opacity: 1; }
+.cx-rail-check [data-state="resolved"] .cx-rail-mark { background: var(--ok); border-color: var(--ok); opacity: 1; }
+.cx-rail-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* closed: for screen readers */
+.cx-rail.cx-rail-open {
+  width: 17rem; padding: 8px; overflow-y: auto; scrollbar-width: thin;
+  background: var(--surface); border-color: var(--rule); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+  animation: cx-rail-in 0.12s ease-out;
+}
+@keyframes cx-rail-in { from { opacity: 0; } }
+.cx-rail-open a { height: auto; padding: 4px 8px; border-radius: 6px; font-size: 13.5px; line-height: 1.4; color: var(--text); }
+@media (hover: hover) { .cx-rail-open a:hover { background: var(--surface-2); } } /* not sticky after a tap */
+.cx-rail a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 3px; }
+.cx-rail-open .cx-rail-text {
+  position: static; width: auto; height: auto; clip-path: none; min-width: 0;
+  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; /* then an ellipsis */
+}
+.cx-rail-open .cx-rail-item:not(.cx-rail-check) .cx-rail-mark { display: none; }
+.cx-rail-open .cx-rail-h1 a { font-weight: 600; }
+.cx-rail-open .cx-rail-h2 a, .cx-rail-open .cx-rail-check a { padding-left: 18px; }
+.cx-rail-open .cx-rail-h3 a { padding-left: 30px; }
+.cx-rail-open .cx-rail-check a { color: var(--muted); }
+.cx-rail-open .cx-current > a { color: var(--accent); }
+/* A reading area too narrow for the rail's usual gap: move the text clear of it. */
+.cx-main { container-type: inline-size; }
+@media (min-width: 901px) {
+  @container (max-width: 46rem) {
+    body.cx-has-rail :is(.cx-content, .cx-pager, .cx-finish, .cx-banner) { margin-left: 16px; }
+  }
+}
 
 /* Narrow screens: sidebar becomes an overlay */
 @media (max-width: 900px) {
@@ -260,4 +313,17 @@ body.cx-side-closed .cx-side { display: none; }
     visibility: hidden; /* off screen: keep its controls out of the tab order */
   }
   body.cx-side-open .cx-side { transform: none; visibility: visible; transition: transform 0.2s ease; }
+  /* The rail shrinks into the left margin; a tap opens it as a panel sliding in from the left. */
+  body.cx-has-rail .cx-main { padding-left: 22px; }
+  .cx-rail { --rail-row: min(10px, (var(--rail-max) - 14px) / var(--rail-n, 1)); --rail-h1: 12px; --rail-h2: 9px; --rail-h3: 5px; --rail-dot: 5px; left: 0; width: 20px; }
+  .cx-rail.cx-rail-open {
+    top: 45px; bottom: 0; transform: none; max-height: none; width: min(18rem, 85vw); padding: 12px 8px;
+    border-width: 0 1px 0 0; border-radius: 0; animation: cx-rail-slide 0.18s ease-out;
+  }
+  .cx-rail-open a { padding-top: 9px; padding-bottom: 9px; font-size: 15px; }
+  body.cx-side-open .cx-rail { visibility: hidden; } /* under the sidebar: out of reach and the tab order */
+}
+@keyframes cx-rail-slide { from { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .cx-rail.cx-rail-open { animation: none; }
 }

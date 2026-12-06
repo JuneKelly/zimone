@@ -301,6 +301,11 @@ The page is plain HTML, CSS and JavaScript with no build step.
   confidence choices there, required on the first answer. A Resolve button asks the session for a
   summary, and the summary is shown under the check, folding the outcome back into the unit
   without the whole conversation.
+- **Contents rail.** A strip of marks in the left margin maps the unit: its title, `##` and `###`
+  headings, and a dot per check showing its state, with the current section highlighted. Hover,
+  keyboard focus or a tap expands it into links to each one. It's built from the rendered
+  blocks, so it needs nothing from the server, and it's left out when a unit has no `##`
+  heading. A link `/u/<unit>#<block-id>` opens the unit at that block.
 - **Contents page.** It lists units as done, ready or not written yet, with the workbook's
   conversation open in the sidebar.
 - **Words.** Every label comes from the workbook's `terms`, so the same page can say "unit" or

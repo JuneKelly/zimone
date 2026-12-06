@@ -67,6 +67,10 @@ Select any passage and choose **Ask about this**, or message zimone about the un
 whole workbook from the sidebar. The sidebar lists your conversations; open one and it fills
 the sidebar, beside the text it's about.
 
+A strip of marks in the left margin maps the unit: one for each heading and a dot for each
+check, showing whether you've answered it. Hover over it (or tap it) for the list of sections,
+and pick one to jump there.
+
 Each unit ends with retrieval checks. A check's conversation opens in the sidebar, so the
 question and the unit stay side by side: you answer in your own words, say how sure you are, ask
 about the question if you need to, and try again. When it's settled, or when you choose

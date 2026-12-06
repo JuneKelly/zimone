@@ -160,6 +160,7 @@ body.cx-side-closed .cx-side { display: none; }
 .cx-resolve { margin-left: auto; }
 .cx-quote { margin: 0; padding: 2px 0 2px 10px; border-left: 3px solid var(--accent); color: var(--muted); font-family: var(--serif); font-size: 15px; font-style: italic; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .cx-quote[data-jump] { cursor: pointer; }
+[data-jump]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cx-thread-meta { font-size: 12px; color: var(--muted); }
 .cx-detached { color: var(--warn); }
 
@@ -255,7 +256,8 @@ body.cx-side-closed .cx-side { display: none; }
   /* Hidden unless explicitly opened, so it never flashes open while the page loads. */
   .cx-side, body.cx-side-closed .cx-side {
     display: flex; position: fixed; top: 45px; right: 0; bottom: 0; height: auto; width: min(var(--side-w), 100vw);
-    transform: translateX(100%); transition: transform 0.2s ease; z-index: 25; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.15);
+    transform: translateX(100%); transition: transform 0.2s ease, visibility 0s 0.2s; z-index: 25; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.15);
+    visibility: hidden; /* off screen: keep its controls out of the tab order */
   }
-  body.cx-side-open .cx-side { transform: none; }
+  body.cx-side-open .cx-side { transform: none; visibility: visible; transition: transform 0.2s ease; }
 }

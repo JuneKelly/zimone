@@ -430,7 +430,10 @@ const anchorNotes = (t) =>
       }
     : { 'block-missing': ['removed', `This is no longer in the ${term('unit')}.`] };
 
-const plain = (s) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
+// zimone's messages are Markdown; show links and emphasis as plain text in one-line previews.
+const plain = (s) => oneLine(s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>]/g, ''));
+const previewText = (m) => (m.notice ? noticeText(m.notice) : m.role === 'agent' ? plain(m.text) : oneLine(m.text));
 const scopeLabel = () => (state.unitId ? `Conversation about this ${term('unit')}` : `Conversation about the ${term('workbook')}`);
 
 // The line naming what a thread is about.
@@ -438,7 +441,7 @@ function threadLabel(t) {
   if (!t || isScopeThread(t)) return scopeLabel();
   if (t.anchor.quote) return t.anchor.quote;
   const q = blockEl(t.anchor.block)?.querySelector(':scope > .cx-check-q');
-  return q ? `Check: ${plain(q.textContent)}` : `About #${t.anchor.block}`;
+  return q ? `Check: ${oneLine(q.textContent)}` : `About #${t.anchor.block}`;
 }
 
 // One row of the list: t is null for the unit's conversation before it has a message.
@@ -447,7 +450,7 @@ function listRow(t) {
   const scope = v.type === 'scope';
   const note = t && anchorNotes(t)[state.anchors.get(t.id)];
   const latest = t?.messages[t.messages.length - 1];
-  const preview = latest ? plain(latest.notice ? noticeText(latest.notice) : latest.text) : `Message zimone about this ${term(state.unitId ? 'unit' : 'workbook')}`;
+  const preview = latest ? previewText(latest) : `Message zimone about this ${term(state.unitId ? 'unit' : 'workbook')}`;
   const tags = t
     ? [
         el('span', { class: `cx-chip cx-chip-${t.status}`, text: chipText(t) }),
@@ -491,7 +494,7 @@ function viewContext(v, t) {
   if (v.type === 'passage' || t?.anchor.quote) {
     const quote = v.type === 'passage' ? v.anchor.quote : t.anchor.quote;
     const block = v.type === 'passage' ? v.anchor.block : t.anchor.block;
-    return el('div', { class: 'cx-view-context' }, el('blockquote', { class: 'cx-quote', 'data-jump': true, title: 'Show in text', text: quote, onclick: () => jumpToBlock(block, t?.id) }), noteEl);
+    return el('div', { class: 'cx-view-context' }, jumpable(el('blockquote', { class: 'cx-quote', text: quote }), () => jumpToBlock(block, t?.id)), noteEl);
   }
   const block = blockEl(v.block);
   if (!block) return el('div', { class: 'cx-view-context' }, noteEl);
@@ -501,11 +504,26 @@ function viewContext(v, t) {
   body.className = 'cx-view-problem';
   return el(
     'div',
-    { class: 'cx-view-context cx-view-block', 'data-jump': true, title: 'Show in text', onclick: () => jumpToBlock(v.block) },
-    isCheckBlock(v.block) ? el('div', { class: 'cx-check-label', text: 'Check your understanding' }) : null,
-    body,
+    { class: 'cx-view-context' },
+    jumpable(el('div', { class: 'cx-view-block' }, isCheckBlock(v.block) ? el('div', { class: 'cx-check-label', text: 'Check your understanding' }) : null, body), () => jumpToBlock(v.block)),
     noteEl,
   );
+}
+
+// Makes n a control that scrolls the unit to what the conversation is about.
+function jumpable(n, jump) {
+  n.dataset.jump = '';
+  n.title = 'Show in text';
+  n.tabIndex = 0;
+  n.setAttribute('role', 'button');
+  n.addEventListener('click', jump);
+  n.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      jump();
+    }
+  });
+  return n;
 }
 
 const viewHint = (v) =>
@@ -634,6 +652,8 @@ function checkStatus(t) {
   return el('span', { class: 'cx-hint' }, document.createTextNode(n === 1 ? '1 message' : `${n} messages`), isUnread(t) ? el('span', { class: 'cx-new', text: 'new' }) : null);
 }
 
+// Rebuilds a check's foot only when what it shows has changed: it sits in the unit's live region,
+// and rebuilding would also take keyboard focus off its button.
 function renderCheckBoxes() {
   for (const foot of els.content.querySelectorAll('.cx-check > .cx-check-foot')) {
     const id = foot.parentElement.dataset.blockId;
@@ -641,8 +661,15 @@ function renderCheckBoxes() {
     const t = viewThread(v);
     const started = Boolean(t?.messages.some((m) => m.role === 'user'));
     const label = !started ? 'Answer' : t.state === 'resolved' ? 'Reopen' : 'Continue';
+    const resolution = t?.resolution ? resolutionEl(t) : null;
+    const status = checkStatus(t);
+    const sig = JSON.stringify([label, resolution?.outerHTML ?? null, status?.outerHTML ?? null]);
+    if (foot.dataset.sig === sig) continue;
+    foot.dataset.sig = sig;
+    const hadFocus = foot.contains(document.activeElement);
     const btn = el('button', { type: 'button', class: started ? 'cx-btn cx-btn-quiet' : 'cx-btn', text: label, onclick: () => showView(v, { focus: true }) });
-    foot.replaceChildren(...(t?.resolution ? [resolutionEl(t)] : []), el('div', { class: 'cx-row' }, btn, checkStatus(t)));
+    foot.replaceChildren(...(resolution ? [resolution] : []), el('div', { class: 'cx-row' }, btn, status));
+    if (hadFocus) btn.focus();
   }
 }
 
@@ -794,6 +821,7 @@ els.compose.addEventListener('submit', async (ev) => {
     if (state.view?.type === 'thread' && state.view.id === nt.id) els.sideScroll.scrollTop = els.sideScroll.scrollHeight;
   } catch (err) {
     reportError(err);
+    if (state.drafts.get(key)) return; // the user has written something newer since
     state.drafts.set(key, text);
     if (picked) state.confDrafts.set(key, picked.value);
     if (state.view && viewKey(state.view) === key) {
@@ -826,7 +854,8 @@ els.resolve.addEventListener('click', async () => {
 els.back.addEventListener('click', () => {
   const left = state.view;
   showView(null);
-  if (left) els.threads.querySelector(`[data-key="${CSS.escape(viewKey(left))}"]`)?.focus();
+  // Back to the row just left, or the first row if that conversation never started.
+  if (left) (els.threads.querySelector(`[data-key="${CSS.escape(viewKey(left))}"]`) ?? els.threads.querySelector('.cx-thread'))?.focus();
 });
 els.toggle.addEventListener('click', () => {
   setSide(!sideOpen(), { remember: true });
@@ -840,13 +869,10 @@ els.closeSide.addEventListener('click', () => {
 // Esc goes back from a conversation to the list, then closes the sidebar. In a text field it only
 // leaves the field (the message box blurs itself).
 document.addEventListener('keydown', (ev) => {
-  if (ev.key !== 'Escape' || (ev.target instanceof Element && ev.target.closest('textarea, input'))) return;
+  if (ev.key !== 'Escape' || (ev.target instanceof Element && ev.target.closest('textarea, input:not([type=radio])'))) return;
   if (!sideOpen()) return;
   if (state.view && state.unitId) els.back.click();
-  else {
-    setSide(false, { remember: true });
-    setActive();
-  }
+  else els.closeSide.click();
 });
 
 // Floating "Ask about this" button for selections.

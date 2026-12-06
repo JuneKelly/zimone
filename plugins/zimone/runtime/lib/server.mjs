@@ -42,6 +42,7 @@ async function replaceServer(infoFile, prev) {
   const old = prev.version ?? 'before 0.7.0';
   // server.json could name a pid since reused by another program; stop it only if it is a zimone server.
   const ps = spawnSync('ps', ['-p', String(prev.pid), '-o', 'command='], { encoding: 'utf8' });
+  if (ps.status !== 0 && !ps.error && !pidAlive(prev.pid)) return; // it stopped on its own meanwhile
   if (ps.error || ps.status !== 0) throw new Error(`cannot inspect pid ${prev.pid} from ${infoFile}: ${ps.error?.message ?? ps.stderr.trim()}`);
   if (!/zimone\.mjs\s+serve\b/.test(ps.stdout)) {
     throw new Error(`${infoFile} names pid ${prev.pid}, which is not a zimone server (${ps.stdout.trim()}); delete that file if no server is running for this workbook`);
@@ -288,7 +289,14 @@ export async function serve(dir, { port }) {
       }
       thread.messages.push({ role: 'user', text, ...(fields ? { fields } : {}), at: new Date().toISOString() });
       // Writing in a resolved thread reopens it; its resolution stays until the agent writes a new one.
-      if (thread.state === 'resolved') thread.state = null;
+      // A resolve the agent hasn't handled yet is withdrawn, so it doesn't re-resolve the thread.
+      if (thread.state === 'resolved') {
+        thread.state = null;
+        const now = new Date().toISOString();
+        for (const old of store.data.events) {
+          if (old.thread_id === thread.id && old.type === 'thread_state' && !old.handled_at) old.handled_at = now;
+        }
+      }
       const e = newEvent('message', thread.id);
       // Short fields first, long text last: Monitor notifications may truncate long lines.
       e.payload = {

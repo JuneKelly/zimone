@@ -76,7 +76,8 @@ one has been claimed but not replied to or acked, otherwise `answered`.
 An anchored thread can be **resolved**, by the user (`POST /api/threads/:id/state`, which asks the
 agent for a summary) or by the agent (`POST /api/resolve`, which gives one). Either way a
 `thread_state` notice is added to the thread when its state changes. A user message in a resolved
-thread sets `state` back to null and keeps the `resolution` until the agent writes a new one. The
+thread sets `state` back to null, marks the thread's unhandled `thread_state` events handled (the
+user withdrew the resolve), and keeps the `resolution` until the agent writes a new one. The
 unit's and workbook's own threads can't be resolved (400).
 
 ## Page routes

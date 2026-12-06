@@ -107,6 +107,8 @@ mark.cx-mark.cx-active { background: var(--mark-active); }
 .cx-conf legend { padding: 0; margin-bottom: 4px; color: var(--muted); width: 100%; }
 .cx-conf label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .cx-feedback { margin-top: 14px; display: grid; gap: 10px; }
+.cx-feedback-toggle { justify-self: start; padding: 0; border: 0; background: none; font-family: var(--sans); font-size: 13px; color: var(--accent); cursor: pointer; }
+.cx-feedback-toggle:hover { text-decoration: underline; }
 
 /* Buttons */
 .cx-btn {

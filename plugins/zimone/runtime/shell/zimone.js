@@ -32,6 +32,7 @@ const state = {
   pendingAnchor: null, // anchor for the ask composer
   selAnchor: null, // anchor for the floating button
   openThread: null, // id of the one expanded thread in the sidebar, or null
+  collapsedChecks: new Set(), // block ids of checks whose responses are hidden
   drafts: new Map(), // thread id -> unsent follow-up text (survives collapsing)
   wasDown: false,
   streamLive: false,
@@ -566,7 +567,21 @@ function renderBlockThread(t) {
   const box = blockBox(t);
   if (!box) return;
   const status = statusLine(t);
-  box.replaceChildren(...t.messages.map(messageEl), ...(status ? [status] : []));
+  const id = t.anchor.block;
+  const collapsed = state.collapsedChecks.has(id);
+  const n = t.messages.length;
+  const toggle = el('button', {
+    type: 'button',
+    class: 'cx-feedback-toggle',
+    'aria-expanded': String(!collapsed),
+    text: collapsed ? `Show responses (${n})` : 'Hide responses',
+    onclick: () => {
+      if (state.collapsedChecks.has(id)) state.collapsedChecks.delete(id);
+      else state.collapsedChecks.add(id);
+      renderBlockThread(state.threads.get(t.id));
+    },
+  });
+  box.replaceChildren(...(n ? [toggle] : []), ...(collapsed ? [] : t.messages.map(messageEl)), ...(status ? [status] : []));
   const submit = box.parentElement.querySelector('.cx-check-form button[type=submit]');
   if (submit) submit.textContent = t.messages.length ? 'Try again' : 'Submit answer';
 }

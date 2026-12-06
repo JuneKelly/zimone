@@ -11,7 +11,8 @@ those words instead (for example "book" and "chapter"), so use them whenever you
 
 1. Start the server with Bash and `run_in_background: true`, so you're notified if it exits:
    `$ZIMONE serve <workbook>`. It takes the first free port from 4317. If it says a server is
-   already running for this workbook, reuse that one.
+   already running for this workbook, reuse that one. (A server left running by another zimone
+   version is replaced automatically.)
 2. Arm a Monitor:
    `Monitor({ command: "$ZIMONE watch <workbook>", description: "zimone events (<workbook title>)", timeout_ms: 1800000 })`
 3. Get the address with `$ZIMONE url <workbook>`, open it (`open <url>` on macOS, `xdg-open` on
@@ -21,8 +22,12 @@ those words instead (for example "book" and "chapter"), so use them whenever you
 `"redelivered": true`, so nothing is lost. If you've already replied to a redelivered event,
 `ack` it. While no Monitor is running, the page tells the user that nobody is watching.
 
-If the watcher prints `ZIMONE_ERROR`, read the server's background output, restart the server,
-re-arm, and tell the user what happened.
+The watcher's first line is `ZIMONE_INFO zimone <version>`. These docs start with the version
+they came from. If the two differ, re-read the workbook and serving references before handling
+any event.
+
+If the watcher prints `ZIMONE_ERROR`, read the message and the server's background output, do
+what the message says (usually: restart the server and re-arm), and tell the user what happened.
 
 Leave both running until the user says they're done. Then stop both with TaskStop.
 
@@ -67,7 +72,7 @@ the user writes arrives as a `message`. Where it was written tells you what it i
 | null | null | null | The workbook's thread: about the whole workbook |
 | set | null | null | The unit's thread: about the unit as a whole |
 | set | set | set | A question about a passage the user selected |
-| set | set (`block_type` `check`) | null | An answer to a check |
+| set | set (`block_type` `check`) | null | A message in a check's conversation |
 
 `turn` counts the user's messages in the thread, so `turn > 1` is a follow-up; if you don't
 remember the thread, run `$ZIMONE thread` first.
@@ -94,17 +99,42 @@ and act on requests. If it changes the plan or the unwritten units, log it under
 If you need the user to decide something (say, whether to add a unit), ask in the thread with
 `post` rather than in the terminal, and act on their reply.
 
-**An answer to a check:** `fields.confidence` is 1 (guessing), 2 (fairly sure) or 3 (certain),
-and `block_attrs.objective` is the objective it tests. Read the check's question in the unit file.
+**A message in a check's conversation.** Each check has its own thread, shown in the sidebar beside
+the unit. The user opens it from the check, answers there, and can ask about the question too. A
+message that carries `fields` is an **attempt**: `fields.confidence` is 1 (guessing), 2 (fairly
+sure) or 3 (certain). One with `fields` null is a question or remark; answer it without giving away
+the answer. The first message is always an attempt. `block_attrs.objective` is the objective the
+check tests; read the check's question in the unit file. Count earlier attempts with
+`$ZIMONE thread` (attempts and `turn` differ once there are questions).
 
-1. **Reply with feedback**: a verdict (**Solid**, **Partly there** or **Not yet**), what they got
-   right, and what's missing. On a first attempt (`turn` 1) that is Partly there or Not yet, give
-   a hint and invite another try rather than the full answer. From the second attempt on,
+1. **Reply to an attempt with feedback**: a verdict (**Solid**, **Partly there** or **Not yet**),
+   what they got right, and what's missing. On a first attempt that is Partly there or Not yet,
+   give a hint and invite another try rather than the full answer. From the second attempt on,
    explain fully.
 2. **Calibration**: if they were *certain* and wrong, say so gently. That's the misconception most
    worth fixing. If they were *guessing* and right, tell them they know more than they thought.
 3. **Update `learner.md`**: set the objective's status, cite the evidence (check id, attempt,
    confidence), and flag confident-but-wrong answers.
+4. **Resolve the check** once it has run its course: a Solid answer, or the full explanation given
+   and the user's reply to it. Don't resolve while you're waiting for another try.
+   `$ZIMONE resolve <workbook> <thread_id>` with the summary as a heredoc, like `reply`. The
+   summary shows under the check in the unit, so the user can reread the outcome without the whole
+   conversation. Address it to the user in two or three sentences: the verdict first, then what
+   they showed and anything still to watch. For example: "**Partly there.** You saw that the blob
+   is reused, but not that the renamed entry lives in the `src` tree. Your follow-up showed you now
+   see why the root tree changes."
+
+If the user writes in a resolved check, the conversation reopens. Carry on, and resolve it again
+with a new summary when it has run its course.
+
+### `thread_state`
+
+Fields: `thread_id, unit, block, block_type, block_attrs, state`. The user resolved a thread; in
+the page, only a check can be resolved, with its Resolve button. They want to move on, so don't
+ask them to continue. Run `$ZIMONE thread` if you need the conversation, then write the summary
+with `$ZIMONE resolve <workbook> <thread_id>`, as in step 4 above. That also handles the event.
+If they never made a real attempt, say so in the summary ("**Not attempted.** …"). Update
+`learner.md` as for an attempt.
 
 ### `unit_state`
 
@@ -113,7 +143,10 @@ the only state is `done`. The thread is that unit's thread, where the user is wa
 unit takes a while, so step 2's `post` is your "it's coming" message, and the `reply` in step 4
 comes when the unit is ready.
 
-1. Review `learner.md` (this unit's checks and inquiries) against `plan.md`.
+1. **Resolve every check still open in the unit.** `$ZIMONE threads <workbook> --unit <unit>`
+   lists its threads; resolve each `check` thread that is `open`, as in step 4 of the check
+   conversation. Its summary is part of the record the next unit is planned from.
+   Then review `learner.md` (this unit's checks and inquiries) against `plan.md`.
 2. `post` into that unit's thread, in one or two sentences, what the next unit will do
    differently because of how this one went, or that it'll follow the plan as is.
 3. Write the next unit (or, if `next_exists` is true because it was written earlier, revise it)

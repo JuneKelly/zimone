@@ -109,8 +109,9 @@ A margin note attached to block c1-p01. It renders just below that block.
 :::
 ```
 
-A `check` asks the user for a written answer and how sure they are; answers come to you as
-events (see the serving reference). A `gloss` is a note shown under the block named by `for`.
+A `check` poses a question. The user discusses it with you in its own conversation beside the
+unit, answering in their own words with how sure they are, and you resolve it with a summary that
+shows under the check (see the serving reference). A `gloss` is a note shown under the block named by `for`.
 A fenced block takes any language tag, or none, before its `{#id}`.
 
 Within a block, write standard CommonMark plus pipe tables (rendered by markdown-it): headings,

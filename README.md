@@ -64,14 +64,20 @@ the syllabus, and writes unit one. After that, it picks up where you left off.
 ## Working through a workbook
 
 Select any passage and choose **Ask about this**, or message zimone about the unit or the
-whole workbook from the sidebar. Each unit ends with retrieval checks: you answer in your own
-words, say how sure you are, and zimone replies with feedback. When you mark a unit done,
-zimone writes the next one, adjusted for what your questions and answers showed.
+whole workbook from the sidebar. The sidebar lists your conversations; open one and it fills
+the sidebar, beside the text it's about.
+
+Each unit ends with retrieval checks. A check's conversation opens in the sidebar, so the
+question and the unit stay side by side: you answer in your own words, say how sure you are, ask
+about the question if you need to, and try again. When it's settled, or when you choose
+**Resolve**, zimone writes a short summary of how it went under the check. When you mark a unit
+done, zimone resolves any open checks and writes the next unit, adjusted for what your questions
+and answers showed.
 
 A workbook can show other words for its parts. Set `terms` in `workbook.json` and the page says,
 say, "book" and "chapter" instead of "workbook" and "unit".
 
-![A retrieval check with the user's answer and zimone's feedback, beside the unit conversation announcing that unit 2 is ready](docs/screenshots/checks.png)
+![A resolved retrieval check with zimone's summary under it, beside its conversation in the sidebar](docs/screenshots/checks.png)
 
 The contents page shows which units are done, ready, or not written yet. Its sidebar is
 a conversation about the workbook as a whole, for things like changing the plan.
@@ -110,7 +116,7 @@ browser ──HTTP/SSE──▶ zimone server ◀──claim── zimone watch 
 |---|---|
 | `plugins/zimone/skills/new`, `skills/open` | The two skills |
 | `plugins/zimone/reference/` | Shared agent instructions: workbook format and authoring, serving and event handling |
-| `plugins/zimone/runtime/bin/zimone.mjs` | CLI: `docs`, `library`, `detect`, `serve`, `url`, `watch`, `reply`, `post`, `ack`, `thread`, `check`. The skills pre-approve it, and route reference docs and plugin settings through it, so they don't trigger file-permission prompts |
+| `plugins/zimone/runtime/bin/zimone.mjs` | CLI: `docs`, `library`, `detect`, `serve`, `url`, `watch`, `reply`, `post`, `ack`, `resolve`, `threads`, `thread`, `check`. The skills pre-approve it, and route reference docs and plugin settings through it, so they don't trigger file-permission prompts |
 | `plugins/zimone/runtime/lib/` | Unit renderer and validator (block ids, directives), workbook loader, HTTP server |
 | `plugins/zimone/runtime/vendor/markdown-it/` | Vendored Markdown parser, unmodified; `SOURCE.md` records its version and checksum |
 | `plugins/zimone/runtime/shell/` | The page you work in |

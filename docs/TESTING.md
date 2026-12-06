@@ -62,14 +62,16 @@ post /api/messages '{"unit":"01-snapshots","text":"Hello from the unit"}'
 post /api/messages '{"text":"Hello from the contents page"}'
 post /api/messages '{"unit":"01-snapshots","anchor":{"block":"c1-chk1"},"text":"Snapshots.","fields":{"confidence":2}}'
 post /api/messages '{"thread_id":"t1","text":"A follow-up"}'
+post /api/messages '{"thread_id":"t7","text":"What does the question mean?"}'   # the check's thread: no fields needed now
+post /api/threads/t7/state '{"state":"resolved"}'                                # raises thread_state
 post /api/units/01-snapshots/state '{"state":"done"}'
 curl -s "$U/api/threads?unit=01-snapshots"
 curl -s "$U/api/threads?unit="          # the workbook's thread
 ```
 
-The error paths are worth a pass too: a check answer without `fields`, `fields` on an ordinary
-message, an anchor without a unit, and an unknown state should each return a 400 with a message
-that says what's wrong.
+The error paths are worth a pass too: a first check answer without `fields`, invalid `fields` on a
+later one, `fields` on an ordinary message, an anchor without a unit, an unknown state, and
+resolving a unit's own thread should each return a 400 with a message that says what's wrong.
 
 ## Playing the session with the CLI
 
@@ -78,6 +80,8 @@ timeout 4 zi watch "$B"                      # prints ZIMONE_EVENT lines, then s
 echo '**Answer**' | zi reply "$B" e2         # use an event id from the watch output
 echo 'Unprompted note' | zi post "$B" --unit 01-snapshots
 zi ack "$B" e5
+echo '**Solid.** A summary' | zi resolve "$B" t7   # resolves the check's thread, handles its thread_state
+zi threads "$B" --unit 01-snapshots
 zi thread "$B" t1
 ```
 
@@ -109,13 +113,33 @@ document.getElementById('cx-compose-text').value = 'A question';
 document.getElementById('cx-compose').requestSubmit();
 ```
 
-Useful state: `#cx-conn` (header status: `live`, `zimone away`, `disconnected`), `.cx-thread`
-cards (`data-open`), `.cx-status` (waiting text), `.cx-feedback` inside a check. Reload the page
-after editing `zimone.js` or `zimone.css`; the server sends them with `no-store`.
+Useful state: `#cx-conn` (header status: `live`, `zimone away`, `disconnected`), `#cx-threads`
+rows (`.cx-thread`, `data-key` naming the conversation) while the list shows, `#cx-view` and
+`#cx-back` while a conversation is open, `.cx-status` (waiting text), and `.cx-check-foot` inside
+a check (its button, status and summary). Reload the page after editing `zimone.js` or
+`zimone.css`; the server sends them with `no-store`.
+
+If the built-in browser isn't available, drive headless Chrome over the DevTools protocol, as
+`scripts/screenshots/take.mjs` does: navigate, run `Runtime.evaluate` steps, and capture
+screenshots. Enable `Runtime` and print `Runtime.exceptionThrown` so page errors show up.
 
 To see "zimone away", serve with no watcher running; it shows once the page connects. Run
 `timeout 4 zi watch "$B"` and the header turns `live` within a second, then back to away about
 five seconds after the watcher stops.
+
+## Upgrading a running workbook
+
+A change that should "just work" on existing workbooks needs a check against the previous release:
+
+1. Extract it: `git archive <last release tag or commit> plugins/zimone | tar -x -C "$SCRATCH/old"`.
+2. Serve a scratch copy with the old runtime, and create activity with curl (check answers, a
+   passage question, a unit thread message).
+3. Run `zimone serve` from this checkout on the same copy. It should say it is stopping the old
+   server and replacing it; then `zimone watch` (under `timeout`) should redeliver the old events,
+   and `zimone threads` should list the old threads.
+4. For the page's version reload, hold a page open (in headless Chrome, set a marker on `window`),
+   then serve the copy from a runtime whose `plugin.json` has another `version`. The marker should
+   be gone once the page reconnects.
 
 ## Screenshots
 

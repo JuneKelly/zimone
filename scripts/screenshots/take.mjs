@@ -21,24 +21,26 @@ const SHOTS = [
   {
     name: 'reader',
     path: '/u/01-snapshots',
-    // Open the SHA-1 question and scroll the sidebar so its card starts at the top.
+    // Open the SHA-1 question from the list of conversations.
     setup: `
-      [...document.querySelectorAll('.cx-thread-head')].find((b) => b.textContent.includes('SHA-1 hash')).click();
-      await sleep(800);
-      const card = document.querySelector('.cx-thread[data-open="true"]');
-      const s = card.closest('.cx-side-scroll');
-      s.style.scrollBehavior = 'auto';
-      s.scrollTop += card.getBoundingClientRect().top - s.getBoundingClientRect().top - 8;`,
+      [...document.querySelectorAll('#cx-threads .cx-thread')].find((b) => b.textContent.includes('SHA-1 hash')).click();
+      await sleep(500);
+      document.getElementById('cx-compose-text').blur();
+      document.getElementById('cx-side-scroll').scrollTop = 0;`,
   },
   {
     name: 'checks',
     path: '/u/01-snapshots',
+    // The second check, resolved with its summary, beside its conversation.
     setup: `
-      document.querySelector('[data-block-id="c1-chk1"]').scrollIntoView({ block: 'start' });
-      window.scrollBy(0, -110);
-      [...document.querySelectorAll('.cx-thread-head')].find((b) => b.textContent.includes('Conversation about this unit')).click();`,
+      document.querySelector('[data-block-id="c1-chk2"] .cx-check-foot button').click();
+      await sleep(500);
+      document.getElementById('cx-compose-text').blur();
+      document.getElementById('cx-side-scroll').scrollTop = 0;
+      document.querySelector('[data-block-id="c1-chk2"]').scrollIntoView({ block: 'start' });
+      window.scrollBy(0, -90);`,
   },
-  { name: 'contents', path: '/', setup: `document.querySelector('.cx-thread-head').click();` },
+  { name: 'contents', path: '/', setup: `` },
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

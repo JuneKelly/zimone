@@ -16,6 +16,14 @@ export async function seed(base) {
   }
 
   const U1 = '01-snapshots';
+  // A check's thread id, from the unit's threads.
+  async function checkThread(block) {
+    const res = await fetch(`${base}/api/threads?unit=${U1}`);
+    const { threads } = await res.json();
+    const t = threads.find((x) => x.anchor && !x.anchor.quote && x.anchor.block === block);
+    if (!t) throw new Error(`no thread for check ${block}`);
+    return t.id;
+  }
 
   await post('/api/post', { text: "Welcome! Unit 1 is ready: [Commits Are Snapshots](/u/01-snapshots). It's short, with two checks at the end. Ask about anything, here or by selecting a passage." });
 
@@ -47,12 +55,19 @@ export async function seed(base) {
     text: "It stores a snapshot: a tree of the whole project plus the parent commit. When you ask for the changes, Git diffs this commit's tree against the parent's tree.",
   });
   await answer("Exactly right, and you brought in the parent, which is the part people usually miss: the diff is always between two snapshots. Marked O1 as secure.");
+  await post('/api/resolve', { thread_id: await checkThread('c1-chk1'), text: '**Solid.** You said a commit stores a snapshot of the whole project plus its parent, and that Git shows changes by diffing two snapshots.' });
 
   await post('/api/messages', {
     unit: U1, anchor: { block: 'c1-chk2' }, fields: { confidence: 2 },
     text: 'A new commit. The blob is reused because the contents are the same.',
   });
-  await answer(`Half there. The blob is reused, yes. But the filename isn't in the blob, it's in the tree that lists \`src/\`. So Git writes a new \`src\` tree, a new root tree (its entry for \`src\` now has a different hash), and the commit. Three new objects, one reused.`);
+  await answer(`**Partly there.** The blob is reused, yes. But where does the filename live? Have another look at what a tree stores, then try again.`);
+  const chk2 = await checkThread('c1-chk2');
+  await post('/api/messages', { thread_id: chk2, text: "Is the filename in the tree for src/? Then why would the root tree change too, if nothing at the top level moved?" });
+  await answer("Yes, the name is in the `src` tree. The root tree doesn't list names inside `src`; it lists `src` by its tree's hash. A new `src` tree has a new hash, so the root's entry for it changes, and that makes a new root tree.");
+  await post('/api/messages', { thread_id: chk2, fields: { confidence: 3 }, text: 'So: a new src tree, a new root tree and the commit. The blob is reused.' });
+  await answer('**Solid.** Three new objects, one reused. Changes ripple up the trees to the root, which is why every commit has a new root tree.');
+  await post('/api/resolve', { thread_id: chk2, text: "**Solid, on the second try.** You saw at once that the blob is reused. Asking why the root tree changes led you to the ripple: a change anywhere means new trees all the way up." });
 
   await post('/api/messages', { unit: U1, text: 'Is there a command that shows the whole snapshot at once, rather than one tree at a time?' });
   await answer('`git ls-tree -r HEAD` lists every blob in the snapshot with its path and hash. Add `-t` to see the trees on the way down too.');

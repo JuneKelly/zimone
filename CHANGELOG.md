@@ -4,6 +4,31 @@ What each version of the plugin gave its users. Installed users get a change onl
 `version` in `plugins/zimone/.claude-plugin/plugin.json` is bumped; see the `version-bump` skill.
 Add an entry with each bump.
 
+## 0.7.0
+
+- **Conversations as a list.** The sidebar lists your conversations: the unit's own, then
+  passage questions and checks in reading order. Open one and it fills the sidebar, with a link
+  back to the list and one message box for it. The contents page opens straight into the
+  workbook's conversation. Esc goes back, then closes.
+- **Checks in the sidebar.** A check shows its question and an Answer / Continue / Reopen button.
+  Its conversation opens beside the unit and starts with the question, so you needn't scroll
+  between the two. Say how sure you are on your first answer; after that you can ask questions
+  about the check, or try again with a new rating. This replaces the inline answer form and its
+  Hide responses toggle.
+- **Resolving checks.** zimone resolves a check when it has run its course, or you can press
+  **Resolve** to move on. Either way zimone writes a short summary, shown under the check in the
+  unit. When you mark a unit done, zimone resolves any checks still open before planning the next
+  one. Writing in a resolved check reopens it.
+- **Version checks.** `zimone serve` replaces a server left running by another zimone version, an
+  open page reloads itself when the server's version changes, and `zimone watch` tells the
+  session to re-read the reference docs if they came from another version.
+- New API: thread `state` and `resolution`, `POST /api/threads/:id/state`, `POST /api/resolve`,
+  the `thread_state` event, the `server` stream message, and the `zimone resolve` and
+  `zimone threads` commands. A check's first message must carry `fields`; later ones may.
+- **Upgrading:** no migration is needed. Existing state (version 2) is read as is, with older
+  threads unresolved. After updating, start a new session in the workbook and run
+  `/zimone:open`: it replaces the old server and reads the new reference docs.
+
 ## 0.6.0
 
 - **Collapsible check responses.** Each "Check your understanding" box has a Hide/Show responses

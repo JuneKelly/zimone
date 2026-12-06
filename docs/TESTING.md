@@ -160,8 +160,9 @@ four or five real problems.
    `Read from: …/plugins/zimone`). If the repo folder moved, remove and re-add the marketplace
    (`claude plugin marketplace add ./`) and reinstall.
 3. Start a separate session in the scratch folder (in the desktop app, `start_session` with
-   `cwd`) whose prompt is `/zimone:open` plus "tutor the user on the page; keep serving until
-   told to stop".
+   `cwd`; anywhere else, headless as below) whose prompt is `/zimone:open` plus "tutor the user
+   on the page; keep serving until told to stop". Tell it not to open a browser if you'll drive
+   the page yourself.
 4. When it reports the workbook is served, confirm the port with `zimone url <scratch workbook>`,
    then act as the user in the browser: ask about a passage, answer a check, send a unit message,
    and mark a unit done.
@@ -171,3 +172,30 @@ four or five real problems.
    references or the CLI that was unclear or needed a workaround. Always ask: this report is
    where the problems show up. Read the full report with the session tools (the note you get
    when its turn ends is cut short), and fix what it reports.
+
+### Running the tutor headless
+
+Without the desktop app, run the tutor as a streaming `claude -p` session. Its input is a file
+you append messages to, and it stays alive while `tail -f` keeps that open, so Monitor
+notifications keep waking it:
+
+```bash
+msg() { python3 -c 'import json,sys; print(json.dumps({"type":"user","message":{"role":"user","content":sys.argv[1]}}))' "$1" >> "$SCRATCH/in.jsonl"; }
+: > "$SCRATCH/in.jsonl"
+msg "/zimone:open . — tutor the user on the page; keep serving until told to stop. Don't open a browser."
+# In the background (Bash run_in_background), from inside the scratch workbook:
+cd "$SCRATCH/workbook" && tail -n +1 -f ../in.jsonl | claude -p --input-format stream-json \
+  --output-format stream-json --verbose --permission-mode acceptEdits \
+  --allowedTools "Bash(node <this checkout>/plugins/zimone/runtime/bin/zimone.mjs *)" > ../out.jsonl
+```
+
+- **`--allowedTools` is needed.** The skill's pre-approval of the CLI covers only the skill's own
+  turn. Later turns, woken by events, would have `reply`, `resolve` and `thread` refused as
+  needing approval, because nobody is there to approve them.
+- Watch what it does by following `out.jsonl` with a filter that prints the assistant's text and
+  tool calls, and the `result` line that ends each turn. Wait for a step to finish by counting
+  `result` lines.
+- When done, ask for the friction report with `msg`, read the last `result`, then stop the
+  background task. Its server and watcher stop with it; check that `.zimone/server.json` is gone.
+- The same setup gives the user a demo to try: serve a fresh scratch copy this way and `open` its
+  URL.

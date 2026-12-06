@@ -74,10 +74,11 @@ tutoring test with a real session.
   `.zimone/state.json` changes so that older data would be misread, bump `WORKBOOK_FORMAT` in
   `workbook.mjs` or `STATE_VERSION` in `server.mjs`, and add a migration or a clear error.
 - **Keep the data model and API generic.** The server knows workbooks, units, blocks, threads
-  (with an optional anchor), messages (with optional `fields`), unit states and two event types.
-  Teaching ideas (checks, objectives, confidence) belong in the content and the reference docs;
-  the one place the server knows a block type is `RESPONSE_FIELDS` in `render.mjs`. Words the
-  user sees come from `terms` in `workbook.json`, never from the data. See [docs/API.md](docs/API.md).
+  (with an optional anchor, state and resolution), messages (with optional `fields`), unit and
+  thread states, and three event types. Teaching ideas (checks, objectives, confidence) belong
+  in the content and the reference docs; the one place the server knows a block type is
+  `RESPONSE_FIELDS` in `render.mjs`. Words the user sees come from `terms` in `workbook.json`,
+  never from the data. See [docs/API.md](docs/API.md).
 - **Renaming a CLI command, route, event or field is a cross-cutting change.** Each is described
   in several places that nothing checks: the skills, the reference docs, `docs/API.md`,
   `docs/TESTING.md`, the README and `scripts/screenshots/`. Grep for the old name across all of

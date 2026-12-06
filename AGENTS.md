@@ -89,6 +89,19 @@ tutoring test with a real session.
 - **Never suppress errors or default missing required data.** Missing or invalid workbook data is an
   error with a message that says what to fix.
 
+## Adversarial review
+
+Before committing a non-trivial change, have sub-agents try to break it.
+
+- Spawn reviewers in parallel, one per distinct surface. For a page change, for example: one on
+  interaction logic and state, one on layout, accessibility and these rules.
+- Give each the agreed spec, the diff to read (`git diff`) and a scratch folder. Tell them to
+  report only defects they have reproduced (a headless-Chrome script on a scratch copy, as
+  `docs/TESTING.md` describes) or reasoned through closely. Each finding needs a repro and a
+  suggested fix. They mustn't edit the repo, and the testing rules above bind them too.
+- Check each finding yourself before acting on it. Fix the real ones, rerun the checks, and
+  report the findings you left alone and why.
+
 ## Writing
 
 The skills and reference docs are prompts for another Claude session. Write them as plain,

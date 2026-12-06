@@ -3,9 +3,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WorkbookError, detectFolder, loadWorkbook, resolveWorkbookDir, unitExists, unitFile } from '../lib/workbook.mjs';
+import { WorkbookError, detectFolder, loadWorkbook, readUnit, resolveWorkbookDir, unitExists, unitFile } from '../lib/workbook.mjs';
 import { renderUnit } from '../lib/render.mjs';
 import { DEFAULT_PORTS, serve, serverInfoFile } from '../lib/server.mjs';
+import { PLUGIN_VERSION } from '../lib/version.mjs';
 
 const USAGE = `usage:
   zimone docs    <name>...                  print reference docs for the agent (workbook, planning, serving)
@@ -19,6 +20,9 @@ const USAGE = `usage:
   zimone post    <workbook> [--unit <id>]   post to a unit's thread (default: the workbook's);
                                             Markdown on stdin
   zimone ack     <workbook> <event-id>      mark an event handled without replying
+  zimone resolve <workbook> <thread-id>     resolve a thread with a summary of how it went
+                                            (or rewrite the summary); Markdown on stdin
+  zimone threads <workbook> [--unit <id>]   list a unit's threads (default: the workbook's)
   zimone thread  <workbook> <thread-id>     print a thread's history
   zimone check   <workbook> [unit-id]       validate workbook.json and unit files`;
 
@@ -55,6 +59,11 @@ async function readStdin() {
 }
 
 async function watch(dir) {
+  // A session that read the reference docs of another version would mishandle events; this line
+  // reaches it through the Monitor even when its docs predate any mention of versions.
+  console.log(
+    `ZIMONE_INFO zimone ${PLUGIN_VERSION}. If the zimone reference docs you are following are not from ${PLUGIN_VERSION}, re-read them before handling any event: zimone docs workbook, then zimone docs serving.`,
+  );
   // Tolerate the server still starting up, then treat sustained failure as fatal.
   let failures = 0;
   const limit = 10;
@@ -64,6 +73,13 @@ async function watch(dir) {
     try {
       const res = await call(dir, 'POST', '/api/events/claim', {});
       failures = 0;
+      if (res.version !== PLUGIN_VERSION) {
+        console.log(
+          `ZIMONE_ERROR the zimone server for this workbook is version ${res.version ?? 'older than 0.7.0'}, but this watcher is ${PLUGIN_VERSION}. ` +
+            'If this session started that server, stop it and serve again with this zimone. Otherwise another session is serving this workbook with a different zimone: tell the user to keep one session, updated, and run /zimone:open there.',
+        );
+        process.exit(1);
+      }
       // A restarted server may reuse event ids; forget what this watcher printed for the old one.
       if (res.instance !== instance) {
         instance = res.instance;
@@ -125,6 +141,7 @@ async function main() {
     const wanted = [arg, ...rest].filter(Boolean);
     const unknown = wanted.filter((n) => !names.includes(n));
     if (!wanted.length || unknown.length) fail(`docs needs one or more of: ${names.join(', ')}${unknown.length ? ` (unknown: ${unknown.join(', ')})` : ''}`);
+    process.stdout.write(`(zimone ${PLUGIN_VERSION} reference docs)\n\n`);
     process.stdout.write(wanted.map((n) => fs.readFileSync(path.join(refDir, `${n}.md`), 'utf8')).join('\n---\n\n'));
     return;
   }
@@ -204,18 +221,46 @@ async function main() {
       console.log(`acknowledged ${eventId}`);
       return;
     }
+    case 'resolve': {
+      const [threadId] = rest;
+      if (!threadId) fail('resolve needs a <thread-id>');
+      const text = await readStdin();
+      if (!text) fail('summary text on stdin is empty');
+      await call(dir, 'POST', '/api/resolve', { thread_id: threadId, text });
+      console.log(`resolved thread ${threadId}`);
+      return;
+    }
+    case 'threads': {
+      const i = rest.indexOf('--unit');
+      const unit = i === -1 ? null : rest[i + 1];
+      if (i !== -1 && !unit) fail('--unit needs a unit id');
+      const { threads } = await call(dir, 'GET', `/api/threads?unit=${encodeURIComponent(unit ?? '')}`);
+      const blocks = unit && unitExists(dir, unit) ? new Map(readUnit(dir, unit).blocks.map((b) => [b.id, b])) : new Map();
+      if (!threads.length) console.log(`no threads for ${unit ? `unit ${unit}` : 'the workbook'}`);
+      for (const t of threads) {
+        let what;
+        if (!t.anchor) what = unit ? `unit ${unit}'s own thread` : "the workbook's own thread";
+        else if (t.anchor.quote) what = `passage in #${t.anchor.block}: "${t.anchor.quote.length > 40 ? `${t.anchor.quote.slice(0, 40)}…` : t.anchor.quote}"`;
+        else what = `${blocks.get(t.anchor.block)?.type ?? 'block (no longer in the unit)'} #${t.anchor.block}`;
+        const state = t.anchor ? ` — ${t.state ?? 'open'}` : '';
+        console.log(`${t.id} — ${what}${state} — ${t.status} — ${t.messages.length} message${t.messages.length === 1 ? "" : "s"}`);
+      }
+      return;
+    }
     case 'thread': {
       const [threadId] = rest;
       if (!threadId) fail('thread needs a <thread-id>');
       const t = await call(dir, 'GET', `/api/threads/${threadId}`);
       const where = t.unit ? `unit ${t.unit}${t.anchor ? `, block #${t.anchor.block}` : ''}` : 'the workbook';
-      console.log(`thread ${t.id} — ${where} — ${t.status}`);
+      const state = t.anchor ? ` — ${t.state ?? 'open'}` : '';
+      console.log(`thread ${t.id} — ${where} — ${t.status}${state}`);
       if (t.anchor?.quote) console.log(`quote: "${t.anchor.quote}"`);
       for (const m of t.messages) {
         const fields = m.fields ? ` ${JSON.stringify(m.fields)}` : '';
-        const body = m.notice ? `[${m.notice.type}: ${m.notice.state}]` : m.text;
+        const body = m.notice ? `[${m.notice.type}: ${m.notice.state}${m.notice.by ? ` by ${m.notice.by}` : ''}]` : m.text;
         console.log(`\n${m.role}${fields} @ ${m.at}:\n${body}`);
       }
+      if (t.resolution) console.log(`\nresolution @ ${t.resolution.at}:\n${t.resolution.text}`);
       return;
     }
     case 'check':

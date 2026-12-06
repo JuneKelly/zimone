@@ -1,16 +1,20 @@
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WorkbookError, loadWorkbook, readUnit, unitExists } from './workbook.mjs';
 import { renderMarkdown, validateFields } from './render.mjs';
+import { PLUGIN_VERSION } from './version.mjs';
 
 const SHELL_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'shell');
 const MAX_BODY = 1 << 20;
 const STATE_VERSION = 2;
 // What the user can mark a unit as. Extend here (and in the page) to add states.
 const UNIT_STATES = ['done'];
+// What the user or the agent can mark an anchored thread as. The unit's and workbook's own threads have no state.
+const THREAD_STATES = ['resolved'];
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -32,6 +36,28 @@ function pidAlive(pid) {
   }
 }
 
+// Stops a server that another zimone version left running for this workbook, so that the page,
+// the server and the watcher all come from this version. prev is that server's server.json.
+async function replaceServer(infoFile, prev) {
+  const old = prev.version ?? 'before 0.7.0';
+  // server.json could name a pid since reused by another program; stop it only if it is a zimone server.
+  const ps = spawnSync('ps', ['-p', String(prev.pid), '-o', 'command='], { encoding: 'utf8' });
+  if (ps.error || ps.status !== 0) throw new Error(`cannot inspect pid ${prev.pid} from ${infoFile}: ${ps.error?.message ?? ps.stderr.trim()}`);
+  if (!/zimone\.mjs\s+serve\b/.test(ps.stdout)) {
+    throw new Error(`${infoFile} names pid ${prev.pid}, which is not a zimone server (${ps.stdout.trim()}); delete that file if no server is running for this workbook`);
+  }
+  console.error(`stopping the zimone server (version ${old}, pid ${prev.pid}, port ${prev.port}) left running for this workbook, to replace it with version ${PLUGIN_VERSION}`);
+  process.kill(prev.pid, 'SIGTERM');
+  for (let waited = 0; pidAlive(prev.pid); waited += 100) {
+    if (waited === 5000) {
+      console.error(`pid ${prev.pid} did not stop within 5s; killing it`);
+      process.kill(prev.pid, 'SIGKILL');
+    }
+    if (waited >= 7000) throw new Error(`the old zimone server (pid ${prev.pid}) would not stop; stop it, then run serve again`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 // Persistent user/agent state: threads, the event queue and unit progress.
 class Store {
   constructor(file) {
@@ -44,6 +70,12 @@ class Store {
       }
       if (this.data.version !== STATE_VERSION) {
         throw new Error(`${file}: state version ${this.data.version} is from another zimone version (this one uses ${STATE_VERSION}); move the .zimone folder aside to start with empty state`);
+      }
+      // Threads gained "state" and "resolution" in 0.7.0. A thread stored by an earlier version
+      // has neither, which means it was never resolved.
+      for (const t of Object.values(this.data.threads)) {
+        if (!('state' in t)) t.state = null;
+        if (!('resolution' in t)) t.resolution = null;
       }
     } else {
       this.data = { version: STATE_VERSION, seq: 0, threads: {}, events: [], progress: {} };
@@ -78,6 +110,7 @@ class Store {
       ...t,
       status: this.threadStatus(t),
       messages: t.messages.map((m) => (m.role === 'agent' ? { ...m, html: renderMarkdown(m.text) } : m)),
+      resolution: t.resolution && { ...t.resolution, html: renderMarkdown(t.resolution.text) },
     };
   }
 }
@@ -126,8 +159,9 @@ export async function serve(dir, { port }) {
   const infoFile = serverInfoFile(dir);
   if (fs.existsSync(infoFile)) {
     const prev = JSON.parse(fs.readFileSync(infoFile, 'utf8'));
-    if (pidAlive(prev.pid)) throw new Error(`a zimone server is already running for this workbook (pid ${prev.pid}, port ${prev.port})`);
-    console.error(`removing stale ${infoFile} (pid ${prev.pid} is gone)`);
+    if (!pidAlive(prev.pid)) console.error(`removing stale ${infoFile} (pid ${prev.pid} is gone)`);
+    else if (prev.version === PLUGIN_VERSION) throw new Error(`a zimone server is already running for this workbook (pid ${prev.pid}, port ${prev.port})`);
+    else await replaceServer(infoFile, prev);
   }
   loadWorkbook(dir); // fail fast on an invalid workbook.json
   const store = new Store(path.join(zimoneDir, 'state.json'));
@@ -172,7 +206,7 @@ export async function serve(dir, { port }) {
   };
 
   const newThread = (unit, anchor) => {
-    const t = { id: store.nextId('t'), unit, anchor, created: new Date().toISOString(), messages: [] };
+    const t = { id: store.nextId('t'), unit, anchor, created: new Date().toISOString(), state: null, resolution: null, messages: [] };
     store.data.threads[t.id] = t;
     return t;
   };
@@ -181,6 +215,13 @@ export async function serve(dir, { port }) {
   const scopeThread = (unit) => {
     if (unit !== null) listedUnitOrThrow(unit);
     return Object.values(store.data.threads).find((t) => t.unit === unit && t.anchor === null) ?? newThread(unit, null);
+  };
+
+  // A thread that can be resolved: any but the unit's and workbook's own.
+  const anchoredThread = (id) => {
+    const t = store.thread(id);
+    if (!t.anchor) throw new HttpError(400, `thread ${id} is ${t.unit ? `unit ${t.unit}'s` : "the workbook's"} own thread, which can't be resolved`);
+    return t;
   };
 
   // The anchored block as the unit stands now, or null for an unanchored thread.
@@ -240,11 +281,14 @@ export async function serve(dir, { port }) {
       const block = anchoredBlock(thread);
       let fields;
       try {
-        fields = validateFields(thread.anchor && !thread.anchor.quote ? block.type : null, body.fields);
+        const required = !thread.messages.some((m) => m.role === 'user');
+        fields = validateFields(thread.anchor && !thread.anchor.quote ? block.type : null, body.fields, { required });
       } catch (err) {
         throw new HttpError(400, err.message);
       }
       thread.messages.push({ role: 'user', text, ...(fields ? { fields } : {}), at: new Date().toISOString() });
+      // Writing in a resolved thread reopens it; its resolution stays until the agent writes a new one.
+      if (thread.state === 'resolved') thread.state = null;
       const e = newEvent('message', thread.id);
       // Short fields first, long text last: Monitor notifications may truncate long lines.
       e.payload = {
@@ -287,6 +331,22 @@ export async function serve(dir, { port }) {
       return { ok: true, thread: thread && store.publicThread(thread) };
     },
 
+    // The user resolves an anchored thread (in the page, a check's). The agent writes the summary.
+    'POST /api/threads/:id/state': (body, { id }) => {
+      const state = str(body, 'state');
+      if (!THREAD_STATES.includes(state)) throw new HttpError(400, `"state" must be one of: ${THREAD_STATES.join(', ')}`);
+      const thread = anchoredThread(id);
+      if (thread.state === state) return { ok: true, thread: store.publicThread(thread) };
+      const block = anchoredBlock(thread);
+      thread.state = state;
+      thread.messages.push({ role: 'system', notice: { type: 'thread_state', state, by: 'user' }, at: new Date().toISOString() });
+      const e = newEvent('thread_state', thread.id);
+      e.payload = { id: e.id, type: 'thread_state', thread_id: thread.id, unit: thread.unit, block: block.id, block_type: block.type, block_attrs: block.attrs, state };
+      store.save();
+      broadcastThread(thread);
+      return { ok: true, thread: store.publicThread(thread) };
+    },
+
     // Agent side ------------------------------------------------------------
     'POST /api/events/claim': () => {
       lastClaim = Date.now();
@@ -304,7 +364,7 @@ export async function serve(dir, { port }) {
       }
       if (touched.size || out.length) store.save();
       for (const id of touched) broadcastThread(store.thread(id));
-      return { instance, events: out };
+      return { instance, version: PLUGIN_VERSION, events: out };
     },
     'POST /api/reply': (body) => {
       const e = store.event(str(body, 'event_id'));
@@ -324,6 +384,24 @@ export async function serve(dir, { port }) {
       const text = str(body, 'text');
       const thread = scopeThread(str(body, 'unit', { optional: true }));
       thread.messages.push({ role: 'agent', text, at: new Date().toISOString() });
+      store.save();
+      broadcastThread(thread);
+      return { ok: true, thread_id: thread.id };
+    },
+    // The agent resolves an anchored thread with a summary of how it went, or rewrites the summary.
+    // This also handles the thread's unhandled thread_state events.
+    'POST /api/resolve': (body) => {
+      const thread = anchoredThread(str(body, 'thread_id'));
+      const text = str(body, 'text');
+      const at = new Date().toISOString();
+      if (thread.state !== 'resolved') {
+        thread.state = 'resolved';
+        thread.messages.push({ role: 'system', notice: { type: 'thread_state', state: 'resolved', by: 'agent' }, at });
+      }
+      thread.resolution = { text, at };
+      for (const e of store.data.events) {
+        if (e.thread_id === thread.id && e.type === 'thread_state' && !e.handled_at) e.handled_at = at;
+      }
       store.save();
       broadcastThread(thread);
       return { ok: true, thread_id: thread.id };
@@ -365,6 +443,7 @@ export async function serve(dir, { port }) {
       if (req.method === 'GET' && p === '/api/stream') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
         res.write(': connected\n\n');
+        res.write(`data: ${JSON.stringify({ type: 'server', version: PLUGIN_VERSION })}\n\n`);
         res.write(`data: ${JSON.stringify(agentMessage())}\n\n`);
         clients.add(res);
         req.on('close', () => clients.delete(res));
@@ -441,7 +520,7 @@ export async function serve(dir, { port }) {
   port = bound;
   allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 
-  fs.writeFileSync(infoFile, JSON.stringify({ port, pid: process.pid, started: new Date().toISOString() }, null, 2));
+  fs.writeFileSync(infoFile, JSON.stringify({ port, pid: process.pid, version: PLUGIN_VERSION, started: new Date().toISOString() }, null, 2));
   const shutdown = () => {
     if (fs.existsSync(infoFile) && JSON.parse(fs.readFileSync(infoFile, 'utf8')).pid === process.pid) fs.unlinkSync(infoFile);
     clearInterval(keepalive);
@@ -453,5 +532,5 @@ export async function serve(dir, { port }) {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
-  console.log(`zimone serving ${path.relative(process.cwd(), dir) || "."} at http://127.0.0.1:${port}/`);
+  console.log(`zimone ${PLUGIN_VERSION} serving ${path.relative(process.cwd(), dir) || "."} at http://127.0.0.1:${port}/`);
 }

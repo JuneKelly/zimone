@@ -113,21 +113,27 @@ function plainText(src) {
   return src.replace(/[*_`>#]/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim();
 }
 
-// Block types the user can respond to, and the fields each response must carry. A thread
-// anchored to a whole block of one of these types (no quote) holds the user's responses to it.
+// Block types the user can respond to, and the fields a response carries. A thread anchored to a
+// whole block of one of these types (no quote) holds the user's responses to it: its first user
+// message must carry the fields; later ones (questions, further attempts) may.
 export const RESPONSE_FIELDS = {
   check: { confidence: [1, 2, 3] }, // 1 guessing, 2 fairly sure, 3 certain
 };
 
 // Validates a user message's fields for a block type (or null: a thread that takes no fields).
-// Returns the fields to store, or throws Error with a message for the user.
-export function validateFields(blockType, fields) {
+// required: whether this message must carry them. Fields that are given are always validated.
+// Returns the fields to store (null if none), or throws Error with a message for the user.
+export function validateFields(blockType, fields, { required }) {
   const schema = blockType ? RESPONSE_FIELDS[blockType] : undefined;
   if (!schema) {
     if (fields !== undefined && fields !== null) throw new Error('"fields" is only accepted for a response to a block that takes one');
     return null;
   }
-  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new Error(`a response to a ${blockType} needs "fields": ${JSON.stringify(Object.keys(schema))}`);
+  if (fields === undefined || fields === null) {
+    if (required) throw new Error(`the first response to a ${blockType} needs "fields": ${JSON.stringify(Object.keys(schema))}`);
+    return null;
+  }
+  if (typeof fields !== 'object' || Array.isArray(fields)) throw new Error('"fields" must be an object');
   const out = {};
   for (const [key, allowed] of Object.entries(schema)) {
     if (!allowed.includes(fields[key])) throw new Error(`fields.${key} must be one of ${allowed.join(', ')}`);

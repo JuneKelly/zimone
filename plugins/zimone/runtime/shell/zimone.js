@@ -6,7 +6,10 @@ const els = {
   conn: $('cx-conn'),
   toggle: $('cx-toggle-side'),
   side: $('cx-side'),
+  sideTitle: $('cx-side-title'),
+  back: $('cx-back'),
   closeSide: $('cx-close-side'),
+  sideScroll: $('cx-side-scroll'),
   banner: $('cx-banner'),
   content: $('cx-content'),
   finish: $('cx-finish'),
@@ -14,12 +17,13 @@ const els = {
   finishNote: $('cx-finish-note'),
   pager: $('cx-pager'),
   compose: $('cx-compose'),
-  composeAttach: $('cx-compose-attach'),
-  composeQuote: $('cx-compose-quote'),
-  composeUnquote: $('cx-compose-unquote'),
+  composeConf: $('cx-compose-conf'),
+  composeConfLegend: $('cx-compose-conf-legend'),
   composeText: $('cx-compose-text'),
+  resolve: $('cx-resolve'),
   threads: $('cx-threads'),
   empty: $('cx-threads-empty'),
+  view: $('cx-view'),
   askSel: $('cx-ask-sel'),
   toast: $('cx-toast'),
 };
@@ -29,14 +33,15 @@ const state = {
   terms: null, // workbook.json's display terms: { unit: [singular, plural], workbook: [...] }
   threads: new Map(), // id -> thread
   anchors: new Map(), // thread id -> 'ok' | 'block' | 'scope' | 'quote-changed' | 'block-missing'
-  pendingAnchor: null, // anchor for the ask composer
   selAnchor: null, // anchor for the floating button
-  openThread: null, // id of the one expanded thread in the sidebar, or null
-  collapsedChecks: new Set(), // block ids of checks whose responses are hidden
-  drafts: new Map(), // thread id -> unsent follow-up text (survives collapsing)
+  // What the sidebar shows: null for the list of conversations, else one conversation (see viewThread).
+  view: null,
+  drafts: new Map(), // viewKey -> unsent message text
+  confDrafts: new Map(), // viewKey -> picked confidence ('1'–'3')
   wasDown: false,
   streamLive: false,
   agentOnline: null, // whether a session is watching this workbook; null until the server says
+  serverVersion: null, // the zimone version of the server this page first connected to
 };
 
 // ---------------------------------------------------------------- utilities
@@ -137,10 +142,6 @@ function initialSideOpen() {
   }
 }
 
-function openSide() {
-  setSide(true);
-}
-
 setSide(initialSideOpen());
 
 // Sidebar width (wide screens only): drag the left edge, use arrow keys on it, double-click to reset.
@@ -223,7 +224,7 @@ function offsetIn(root, container, offset) {
   return r.toString().length;
 }
 
-// The part of a block that questions can anchor to (checks exclude their form and feedback).
+// The part of a block that questions can anchor to (a check excludes its button and summary).
 const anchorRoot = (block) => block.querySelector(':scope > .cx-check-q') || block;
 
 const blockEl = (id) => els.content.querySelector(`[data-block-id="${CSS.escape(id)}"]`);
@@ -323,6 +324,7 @@ function noticeText(n) {
   if (n.type === 'unit_state' && n.state === 'done') {
     return n.next_unit ? `You marked this ${term('unit')} done. zimone will prepare the next one.` : `You marked the last ${term('unit')} done.`;
   }
+  if (n.type === 'thread_state' && n.state === 'resolved') return n.by === 'agent' ? 'zimone marked this resolved.' : 'You marked this resolved.';
   return `${n.type}: ${n.state}`;
 }
 
@@ -337,11 +339,38 @@ function messageEl(m) {
   return el('div', { class: 'cx-msg' }, conf ? el('div', { class: 'cx-msg-label', text: `Your answer${conf}` }) : null, el('div', { class: 'cx-msg-user', text: m.text }));
 }
 
+function resolutionEl(t) {
+  const label = t.state === 'resolved' ? 'Summary' : 'Earlier summary (you have written since)';
+  return el('div', { class: 'cx-resolution' }, el('div', { class: 'cx-msg-label', text: label }), el('div', { html: t.resolution.html }));
+}
+
 // Threads come in three shapes: the unit's (or workbook's) own thread, which has no anchor; a
-// question about a passage (anchored with a quote); and responses to a whole block such as a check,
-// shown inside that block when it has a place for them.
+// question about a passage (anchored with a quote); and responses to a whole block such as a check.
 const isScopeThread = (t) => t.anchor === null;
-const blockBox = (t) => (t.anchor && !t.anchor.quote ? blockEl(t.anchor.block)?.querySelector(':scope > .cx-feedback') : null);
+const isBlockThread = (t) => Boolean(t.anchor && !t.anchor.quote);
+const isCheckBlock = (id) => Boolean(blockEl(id)?.classList.contains('cx-check'));
+
+// The sidebar's views. Each but 'thread' can be open before its thread exists: the first message
+// creates it, and the view then shows it.
+//   { type: 'scope' }                the unit's (or workbook's) own conversation
+//   { type: 'block', block }         the responses to a whole block (a check)
+//   { type: 'passage', anchor }      a new question about a selected passage
+//   { type: 'thread', id }           an existing passage question
+const viewKey = (v) => (v.type === 'scope' ? 'scope' : v.type === 'block' ? `block:${v.block}` : v.type === 'thread' ? `thread:${v.id}` : 'passage');
+const viewFor = (t) => (isScopeThread(t) ? { type: 'scope' } : isBlockThread(t) ? { type: 'block', block: t.anchor.block } : { type: 'thread', id: t.id });
+
+// The thread a view shows, or null while it has none yet.
+function viewThread(v) {
+  if (!v || v.type === 'passage') return null;
+  if (v.type === 'thread') return state.threads.get(v.id) ?? null;
+  for (const t of state.threads.values()) {
+    if (v.type === 'scope' ? isScopeThread(t) : isBlockThread(t) && t.anchor.block === v.block) return t;
+  }
+  return null;
+}
+
+const sideOpen = () => document.body.classList.contains('cx-side-open');
+const isShown = (t) => sideOpen() && viewThread(state.view)?.id === t.id;
 
 // Which replies the user has seen, per browser: {"<thread id>@<created>": agent reply count}.
 // Keyed with the creation time because thread ids restart when a workbook's server state is reset.
@@ -368,35 +397,21 @@ function markSeen(t) {
   }
 }
 
-function jumpTo(t) {
-  const target = els.content.querySelector(`mark[data-thread-id="${t.id}"]`) || (t.anchor && blockEl(t.anchor.block));
+// Scrolls the unit to a thread's passage or block.
+function jumpToBlock(blockId, threadId) {
+  const target = (threadId && els.content.querySelector(`mark[data-thread-id="${threadId}"]`)) || blockEl(blockId);
   if (!target) return;
   target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  setActive(t.id);
 }
 
-function setActive(threadId) {
-  for (const n of document.querySelectorAll('.cx-active')) n.classList.remove('cx-active');
-  if (!threadId) return;
-  for (const n of els.content.querySelectorAll(`mark[data-thread-id="${threadId}"]`)) n.classList.add('cx-active');
-  const card = els.threads.querySelector(`[data-thread-id="${threadId}"]`);
-  if (card) {
-    card.classList.add('cx-active');
-    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
-}
-
-// Expands one thread (collapsing any other), or collapses all with null.
-function openThread(id) {
-  const prev = state.openThread;
-  state.openThread = id;
-  for (const tid of new Set([prev, id])) {
-    const t = tid && state.threads.get(tid);
-    if (!t) continue;
-    if (tid === id) markSeen(t);
-    replaceCard(t);
-  }
-  setActive(id);
+// Highlights the passage or check of the conversation open in the sidebar.
+function setActive() {
+  for (const n of els.content.querySelectorAll('.cx-active')) n.classList.remove('cx-active');
+  const v = state.view;
+  if (!v || !sideOpen()) return;
+  if (v.type === 'block') blockEl(v.block)?.classList.add('cx-active');
+  const t = viewThread(v);
+  if (t) for (const n of els.content.querySelectorAll(`mark[data-thread-id="${t.id}"]`)) n.classList.add('cx-active');
 }
 
 function chipText(t) {
@@ -407,76 +422,48 @@ function chipText(t) {
   return n === 0 ? 'no reply' : n === 1 ? '1 reply' : `${n} replies`;
 }
 
-const anchorNotes = () => ({
-  'quote-changed': ['passage revised', 'This passage has been revised since you asked.'],
-  'block-missing': ['passage removed', `This passage is no longer in the ${term('unit')}.`],
-});
+const anchorNotes = (t) =>
+  t.anchor?.quote
+    ? {
+        'quote-changed': ['passage revised', 'This passage has been revised since you asked.'],
+        'block-missing': ['passage removed', `This passage is no longer in the ${term('unit')}.`],
+      }
+    : { 'block-missing': ['removed', `This is no longer in the ${term('unit')}.`] };
 
-function threadCard(t) {
-  const open = state.openThread === t.id;
-  const note = anchorNotes()[state.anchors.get(t.id)];
-  const convo = isScopeThread(t);
-  const quote = t.anchor?.quote ?? null;
-  // The scope thread previews its latest message; a passage thread previews the question that started it.
-  const latest = t.messages[t.messages.length - 1];
-  const rawPreview = convo ? (latest?.notice ? noticeText(latest.notice) : (latest?.text ?? '')) : (t.messages.find((m) => m.role === 'user')?.text ?? '');
-  // zimone's messages are Markdown; show links and emphasis as plain text in the one-line preview.
-  const preview = rawPreview.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>]/g, '');
-  const label = convo ? (t.unit ? `Conversation about this ${term('unit')}` : `Conversation about the ${term('workbook')}`) : (quote ?? `About block #${t.anchor.block}`);
-  const head = el(
+const plain = (s) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+const scopeLabel = () => (state.unitId ? `Conversation about this ${term('unit')}` : `Conversation about the ${term('workbook')}`);
+
+// The line naming what a thread is about.
+function threadLabel(t) {
+  if (!t || isScopeThread(t)) return scopeLabel();
+  if (t.anchor.quote) return t.anchor.quote;
+  const q = blockEl(t.anchor.block)?.querySelector(':scope > .cx-check-q');
+  return q ? `Check: ${plain(q.textContent)}` : `About #${t.anchor.block}`;
+}
+
+// One row of the list: t is null for the unit's conversation before it has a message.
+function listRow(t) {
+  const v = t ? viewFor(t) : { type: 'scope' };
+  const scope = v.type === 'scope';
+  const note = t && anchorNotes(t)[state.anchors.get(t.id)];
+  const latest = t?.messages[t.messages.length - 1];
+  const preview = latest ? plain(latest.notice ? noticeText(latest.notice) : latest.text) : `Message zimone about this ${term(state.unitId ? 'unit' : 'workbook')}`;
+  const tags = t
+    ? [
+        el('span', { class: `cx-chip cx-chip-${t.status}`, text: chipText(t) }),
+        t.state === 'resolved' ? el('span', { class: 'cx-chip cx-chip-resolved', text: 'resolved' }) : null,
+        isUnread(t) ? el('span', { class: 'cx-new', text: 'new' }) : null,
+        note ? el('span', { class: 'cx-detached', text: note[0] }) : null,
+      ]
+    : [];
+  const quoted = Boolean(t?.anchor?.quote);
+  return el(
     'button',
-    { type: 'button', class: 'cx-thread-head', 'aria-expanded': String(open), onclick: () => openThread(open ? null : t.id) },
-    el('span', { class: quote ? 'cx-thread-quote' : 'cx-thread-quote cx-thread-scope', text: label }),
-    open ? null : el('span', { class: 'cx-thread-q', text: preview }),
-    el(
-      'span',
-      { class: 'cx-thread-tags' },
-      el('span', { class: `cx-chip cx-chip-${t.status}`, text: chipText(t) }),
-      !open && isUnread(t) ? el('span', { class: 'cx-new', text: 'new' }) : null,
-      note ? el('span', { class: 'cx-detached', text: note[0] }) : null,
-    ),
+    { type: 'button', class: scope ? 'cx-thread cx-thread-convo' : 'cx-thread', 'data-key': viewKey(v), onclick: () => showView(v, { focus: true }) },
+    el('span', { class: quoted ? 'cx-thread-quote' : 'cx-thread-quote cx-thread-scope', text: threadLabel(t) }),
+    el('span', { class: latest ? 'cx-thread-q' : 'cx-thread-q cx-muted', text: preview }),
+    tags.length ? el('span', { class: 'cx-thread-tags' }, ...tags) : null,
   );
-  const card = el('div', { class: convo ? 'cx-thread cx-thread-convo' : 'cx-thread', 'data-thread-id': t.id, 'data-open': String(open) }, head);
-  if (!open) return card;
-
-  const body = el('div', { class: 'cx-thread-body' });
-  if (quote) body.append(el('blockquote', { class: 'cx-quote', 'data-jump': true, title: 'Show in text', text: quote, onclick: () => jumpTo(t) }));
-  if (note) body.append(el('div', { class: 'cx-thread-meta cx-detached', text: note[1] }));
-  for (const m of t.messages) body.append(messageEl(m));
-  const status = statusLine(t);
-  if (status) body.append(status);
-  if (convo) {
-    // The message box at the bottom of the sidebar is this thread's input.
-    card.append(body);
-    return card;
-  }
-
-  const text = el('textarea', { rows: 1, placeholder: 'Follow up…', required: true });
-  text.value = state.drafts.get(t.id) ?? '';
-  text.addEventListener('input', () => state.drafts.set(t.id, text.value));
-  const form = el('form', { class: 'cx-followup' }, text, el('div', { class: 'cx-row' }, el('button', { type: 'submit', class: 'cx-btn cx-btn-quiet', text: 'Send' })));
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const question = text.value.trim();
-    if (!question) return;
-    // Clear first: a live update may replace this card before the request returns.
-    text.value = '';
-    state.drafts.delete(t.id);
-    try {
-      upsertThread(await api('/api/messages', { thread_id: t.id, text: question }));
-    } catch (err) {
-      reportError(err);
-      state.drafts.set(t.id, question);
-      const current = els.threads.querySelector(`[data-thread-id="${t.id}"] .cx-followup textarea`);
-      if (current) current.value = question;
-    }
-  });
-  text.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) form.requestSubmit();
-  });
-  body.append(form);
-  card.append(body);
-  return card;
 }
 
 function blockOrder() {
@@ -485,105 +472,178 @@ function blockOrder() {
   return order;
 }
 
-function renderThreads() {
+function renderList() {
   const order = blockOrder();
   const all = [...state.threads.values()];
-  const convo = all.filter(isScopeThread);
-  const anchored = all.filter((t) => !isScopeThread(t) && !blockBox(t));
+  const anchored = all.filter((t) => !isScopeThread(t));
   anchored.sort((a, b) => (order.get(a.anchor.block) ?? -1) - (order.get(b.anchor.block) ?? -1) || a.created.localeCompare(b.created));
-  els.threads.replaceChildren(...[...convo, ...anchored].map(threadCard));
-  els.empty.hidden = convo.length + anchored.length > 0;
-  els.empty.textContent = state.unitId
-    ? 'Message zimone below, or select a passage to ask about it.'
-    : `Message zimone below about the ${term('workbook')}: what to cover next, how it’s going, anything.`;
+  const focusedKey = els.threads.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  els.threads.replaceChildren(listRow(all.find(isScopeThread) ?? null), ...anchored.map(listRow));
+  if (focusedKey) els.threads.querySelector(`[data-key="${CSS.escape(focusedKey)}"]`)?.focus();
+  els.empty.textContent = 'Select a passage in the text to ask about it.';
 }
 
-function replaceCard(t) {
-  const old = els.threads.querySelector(`[data-thread-id="${t.id}"]`);
-  if (!old) return renderThreads();
-  const focused = old.contains(document.activeElement) ? document.activeElement : null;
-  const card = threadCard(t);
-  if (old.classList.contains('cx-active')) card.classList.add('cx-active');
-  old.replaceWith(card);
-  if (focused?.matches('textarea')) card.querySelector('.cx-followup textarea')?.focus();
-  else if (focused?.matches('.cx-thread-head')) card.querySelector('.cx-thread-head').focus();
+// What the open conversation is about: the passage, the check's problem, or the unit.
+function viewContext(v, t) {
+  if (v.type === 'scope') return el('div', { class: 'cx-view-title', text: scopeLabel() });
+  const note = t && anchorNotes(t)[state.anchors.get(t.id)];
+  const noteEl = note ? el('div', { class: 'cx-thread-meta cx-detached', text: note[1] }) : null;
+  if (v.type === 'passage' || t?.anchor.quote) {
+    const quote = v.type === 'passage' ? v.anchor.quote : t.anchor.quote;
+    const block = v.type === 'passage' ? v.anchor.block : t.anchor.block;
+    return el('div', { class: 'cx-view-context' }, el('blockquote', { class: 'cx-quote', 'data-jump': true, title: 'Show in text', text: quote, onclick: () => jumpToBlock(block, t?.id) }), noteEl);
+  }
+  const block = blockEl(v.block);
+  if (!block) return el('div', { class: 'cx-view-context' }, noteEl);
+  // A copy of the block as the unit shows it, without the passage highlights.
+  const body = anchorRoot(block).cloneNode(true);
+  for (const m of body.querySelectorAll('mark')) m.replaceWith(...m.childNodes);
+  body.className = 'cx-view-problem';
+  return el(
+    'div',
+    { class: 'cx-view-context cx-view-block', 'data-jump': true, title: 'Show in text', onclick: () => jumpToBlock(v.block) },
+    isCheckBlock(v.block) ? el('div', { class: 'cx-check-label', text: 'Check your understanding' }) : null,
+    body,
+    noteEl,
+  );
+}
+
+const viewHint = (v) =>
+  v.type === 'scope'
+    ? `Message zimone about this ${term(state.unitId ? 'unit' : 'workbook')}: a question, a request, how it’s going.`
+    : v.type === 'block' && isCheckBlock(v.block)
+      ? 'Answer in your own words below and say how sure you are. You can ask zimone about the question here too.'
+      : null;
+
+function renderView() {
+  const v = state.view;
+  const t = viewThread(v);
+  const parts = [viewContext(v, t)];
+  if (!t || t.messages.length === 0) {
+    const hint = viewHint(v);
+    if (hint) parts.push(el('p', { class: 'cx-empty', text: hint }));
+  } else {
+    // The summary sits where it was written in the conversation.
+    let summaryShown = !t.resolution;
+    for (const m of t.messages) {
+      if (!summaryShown && m.at > t.resolution.at) {
+        parts.push(resolutionEl(t));
+        summaryShown = true;
+      }
+      parts.push(messageEl(m));
+    }
+    if (!summaryShown) parts.push(resolutionEl(t));
+  }
+  if (t) parts.push(statusLine(t));
+  els.view.replaceChildren(...parts.filter(Boolean));
+}
+
+function composeFor(v) {
+  const t = viewThread(v);
+  const check = v.type === 'block' && isCheckBlock(v.block);
+  const first = !t || !t.messages.some((m) => m.role === 'user');
+  return { t, check, first };
+}
+
+// Fits the message box to the open conversation: placeholder, confidence choices, resolve button.
+function renderCompose() {
+  const v = state.view;
+  if (!v) return;
+  const { t, check, first } = composeFor(v);
+  els.composeConf.hidden = !check;
+  els.composeConfLegend.textContent = first ? 'How sure are you?' : 'If this is another answer, how sure are you?';
+  els.composeText.placeholder =
+    v.type === 'scope'
+      ? `Message zimone about this ${term(state.unitId ? 'unit' : 'workbook')}…`
+      : v.type === 'passage'
+        ? 'Ask about this passage…'
+        : check
+          ? first
+            ? 'Answer in your own words…'
+            : 'Ask, reply, or try again…'
+          : 'Follow up…';
+  els.resolve.hidden = !(check && t && t.messages.length && t.state !== 'resolved');
+}
+
+// Redraws the sidebar, keeping the reader's place: a conversation scrolled to its end stays there.
+function renderSide() {
+  const v = state.view;
+  const sc = els.sideScroll;
+  const atEnd = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 40;
+  const top = sc.scrollTop;
+  els.threads.hidden = els.empty.hidden = v !== null;
+  els.view.hidden = els.compose.hidden = v === null;
+  els.back.hidden = v === null || !state.unitId; // the contents page has only its own conversation
+  els.sideTitle.hidden = !els.back.hidden;
+  const t = viewThread(v);
+  if (t && sideOpen()) markSeen(t);
+  if (v) {
+    renderView();
+    renderCompose();
+  } else renderList();
+  sc.scrollTop = v && atEnd ? sc.scrollHeight : top;
+  renderCheckBoxes();
+  setActive();
+}
+
+// Opens a conversation in the sidebar (or, with null, the list), with its unsent draft.
+function showView(v, { focus = false } = {}) {
+  state.view = v;
+  if (v) {
+    setSide(true);
+    els.composeText.value = state.drafts.get(viewKey(v)) ?? '';
+    const conf = state.confDrafts.get(viewKey(v));
+    for (const r of els.composeConf.querySelectorAll('input')) r.checked = r.value === conf;
+  }
+  renderSide();
+  els.sideScroll.scrollTop = v ? els.sideScroll.scrollHeight : 0;
+  if (focus && v) els.composeText.focus();
 }
 
 function upsertThread(t) {
   const prev = state.threads.get(t.id);
   state.threads.set(t.id, t);
-  if (blockBox(t)) return renderBlockThread(t);
   if (!prev) state.anchors.set(t.id, applyMark(t));
-  const visible = t.id === state.openThread && document.body.classList.contains('cx-side-open');
-  if (visible) markSeen(t);
-  replaceCard(t);
+  const visible = isShown(t);
+  renderSide();
   if (prev && replyCount(t) > replyCount(prev) && !visible) {
-    toast(isScopeThread(t) ? 'New message from zimone' : 'zimone answered', {
-      label: 'Show',
-      run: () => {
-        openSide();
-        openThread(t.id);
-      },
-    });
+    toast(isScopeThread(t) ? 'New message from zimone' : 'zimone answered', { label: 'Show', run: () => showView(viewFor(t)) });
+  } else if (t.resolution && t.resolution.at !== prev?.resolution?.at && !visible) {
+    toast('zimone summarised how it went', { label: 'Show', run: () => jumpToBlock(t.anchor.block, t.id) });
   }
 }
 
 // ---------------------------------------------------------------- checks
 
+// A check shows its question, a button that opens its conversation in the sidebar, and, once
+// resolved, zimone's summary of how it went.
 function decorateChecks() {
   for (const check of els.content.querySelectorAll('.cx-check')) {
-    const id = check.dataset.blockId;
-    if (!id) continue;
-    const text = el('textarea', { placeholder: 'Answer in your own words…', 'aria-label': 'Your answer' });
-    const conf = el('fieldset', { class: 'cx-conf' }, el('legend', { text: 'How sure are you?' }));
-    [['1', 'Guessing'], ['2', 'Fairly sure'], ['3', 'Certain']].forEach(([v, label]) => {
-      conf.append(el('label', {}, el('input', { type: 'radio', name: `conf-${id}`, value: v }), document.createTextNode(label)));
-    });
-    const submit = el('button', { type: 'submit', class: 'cx-btn', text: 'Submit answer' });
-    const form = el('form', { class: 'cx-check-form' }, text, conf, submit);
-    form.addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      const response = text.value.trim();
-      const picked = form.querySelector('input[type=radio]:checked');
-      if (!response) return toast('Write an answer first.');
-      if (!picked) return toast('Say how sure you are.');
-      submit.disabled = true;
-      try {
-        upsertThread(await api('/api/messages', { unit: state.unitId, anchor: { block: id }, text: response, fields: { confidence: Number(picked.value) } }));
-        text.value = '';
-        picked.checked = false;
-      } catch (err) {
-        reportError(err);
-      } finally {
-        submit.disabled = false;
-      }
-    });
-    check.append(form, el('div', { class: 'cx-feedback' }));
+    if (check.dataset.blockId) check.append(el('div', { class: 'cx-check-foot' }));
   }
 }
 
-// Shows a whole-block thread (the responses to a check) inside its block.
-function renderBlockThread(t) {
-  const box = blockBox(t);
-  if (!box) return;
-  const status = statusLine(t);
-  const id = t.anchor.block;
-  const collapsed = state.collapsedChecks.has(id);
-  const n = t.messages.length;
-  const toggle = el('button', {
-    type: 'button',
-    class: 'cx-feedback-toggle',
-    'aria-expanded': String(!collapsed),
-    text: collapsed ? `Show responses (${n})` : 'Hide responses',
-    onclick: () => {
-      if (state.collapsedChecks.has(id)) state.collapsedChecks.delete(id);
-      else state.collapsedChecks.add(id);
-      renderBlockThread(state.threads.get(t.id));
-    },
-  });
-  box.replaceChildren(...(n ? [toggle] : []), ...(collapsed ? [] : t.messages.map(messageEl)), ...(status ? [status] : []));
-  const submit = box.parentElement.querySelector('.cx-check-form button[type=submit]');
-  if (submit) submit.textContent = t.messages.length ? 'Try again' : 'Submit answer';
+function checkStatus(t) {
+  if (!t || t.messages.length === 0) return null;
+  const waiting = t.status === 'queued' || t.status === 'delivered';
+  if (waiting && t.state === 'resolved') {
+    return el('span', { class: 'cx-status', text: state.agentOnline === false ? `Resolved. ${pendingText(t.status)}` : 'Resolved. zimone is writing a summary…' });
+  }
+  if (waiting) return el('span', { class: 'cx-status', text: pendingText(t.status) });
+  const n = t.messages.filter((m) => m.role !== 'system').length;
+  return el('span', { class: 'cx-hint' }, document.createTextNode(n === 1 ? '1 message' : `${n} messages`), isUnread(t) ? el('span', { class: 'cx-new', text: 'new' }) : null);
+}
+
+function renderCheckBoxes() {
+  for (const foot of els.content.querySelectorAll('.cx-check > .cx-check-foot')) {
+    const id = foot.parentElement.dataset.blockId;
+    const v = { type: 'block', block: id };
+    const t = viewThread(v);
+    const started = Boolean(t?.messages.some((m) => m.role === 'user'));
+    const label = !started ? 'Answer' : t.state === 'resolved' ? 'Reopen' : 'Continue';
+    const btn = el('button', { type: 'button', class: started ? 'cx-btn cx-btn-quiet' : 'cx-btn', text: label, onclick: () => showView(v, { focus: true }) });
+    foot.replaceChildren(...(t?.resolution ? [resolutionEl(t)] : []), el('div', { class: 'cx-row' }, btn, checkStatus(t)));
+  }
 }
 
 // ---------------------------------------------------------------- views
@@ -596,16 +656,6 @@ function scrollAnchor() {
   return null;
 }
 
-function checkDrafts() {
-  const drafts = new Map();
-  for (const check of els.content.querySelectorAll('.cx-check')) {
-    const text = check.querySelector('textarea')?.value;
-    const conf = check.querySelector('input[type=radio]:checked')?.value;
-    if (text || conf) drafts.set(check.dataset.blockId, { text, conf });
-  }
-  return drafts;
-}
-
 function renderPager(u) {
   const side = (n, prev) => {
     if (!n) return el('span');
@@ -615,9 +665,17 @@ function renderPager(u) {
   els.pager.replaceChildren(side(u.prev, true), side(u.next, false));
 }
 
+// Drops a view whose thread or passage is gone (after a reload or a reset of the server's state).
+function viewStillValid(v) {
+  if (!v) return true;
+  if (v.type === 'thread') return state.threads.has(v.id);
+  if (v.type === 'passage') return Boolean(blockEl(v.anchor.block));
+  if (v.type === 'block') return Boolean(blockEl(v.block)) || Boolean(viewThread(v));
+  return true;
+}
+
 async function loadUnit(id, { preserve = false } = {}) {
   const anchor = preserve ? scrollAnchor() : null;
-  const drafts = preserve ? checkDrafts() : new Map();
   let wb, unit, threads;
   try {
     [wb, unit, { threads }] = await Promise.all([api('/api/workbook'), api(`/api/units/${id}`), api(`/api/threads?unit=${encodeURIComponent(id)}`)]);
@@ -631,7 +689,6 @@ async function loadUnit(id, { preserve = false } = {}) {
   state.unitId = id;
   state.terms = wb.terms;
   renderConn();
-  els.composeText.placeholder = composePlaceholder();
   els.title.textContent = wb.title;
   document.title = `${unit.title} · ${wb.title}`;
 
@@ -647,18 +704,9 @@ async function loadUnit(id, { preserve = false } = {}) {
   decorateChecks();
   state.threads = new Map(threads.map((t) => [t.id, t]));
   state.anchors = new Map();
-  for (const t of threads) {
-    if (blockBox(t)) renderBlockThread(t);
-    else state.anchors.set(t.id, applyMark(t));
-  }
-  renderThreads();
-
-  for (const [checkId, d] of drafts) {
-    const check = blockEl(checkId);
-    if (!check) continue;
-    if (d.text) check.querySelector('textarea').value = d.text;
-    if (d.conf) check.querySelector(`input[value="${d.conf}"]`).checked = true;
-  }
+  for (const t of threads) state.anchors.set(t.id, applyMark(t));
+  if (!viewStillValid(state.view)) state.view = null;
+  renderSide();
 
   renderPager(unit);
   els.finish.hidden = false;
@@ -695,68 +743,110 @@ async function loadToc() {
     el('div', { class: 'cx-toc' }, el('h1', { text: wb.title }), wb.subtitle ? el('p', { class: 'cx-subtitle', text: wb.subtitle }) : null, el('h2', { text: 'Contents' }), el('ol', {}, ...items)),
   );
   state.threads = new Map(threads.map((t) => [t.id, t]));
-  els.composeText.placeholder = composePlaceholder();
-  renderThreads();
+  // The contents page has one conversation, the workbook's, so the sidebar shows it directly.
+  const first = state.view === null;
+  state.view = { type: 'scope' };
+  renderSide();
+  if (first) els.sideScroll.scrollTop = els.sideScroll.scrollHeight;
 }
 
 // ---------------------------------------------------------------- compose
 
-const composePlaceholder = () =>
-  state.pendingAnchor ? 'Ask about this passage…' : `Message zimone about this ${term(state.unitId ? 'unit' : 'workbook')}…`;
-
-// Attaches a passage to the message box (or detaches it with null).
-function attachPassage(anchor) {
-  state.pendingAnchor = anchor;
-  els.composeAttach.hidden = !anchor;
-  els.composeQuote.textContent = anchor ? anchor.quote : '';
-  els.composeText.placeholder = composePlaceholder();
-}
-
-function focusCompose(anchor) {
-  attachPassage(anchor);
-  openSide();
-  els.composeText.focus();
-}
+els.composeText.addEventListener('input', () => {
+  if (state.view) state.drafts.set(viewKey(state.view), els.composeText.value);
+});
+els.composeConf.addEventListener('change', () => {
+  const picked = els.composeConf.querySelector('input:checked');
+  if (state.view && picked) state.confDrafts.set(viewKey(state.view), picked.value);
+});
 
 els.compose.addEventListener('submit', async (ev) => {
   ev.preventDefault();
+  const v = state.view;
   const text = els.composeText.value.trim();
-  if (!text) return;
-  const a = state.pendingAnchor;
+  if (!v || !text) return;
+  const { t, check, first } = composeFor(v);
+  const picked = check ? els.composeConf.querySelector('input:checked') : null;
+  if (check && first && !picked) return toast('Say how sure you are.');
+  const fields = picked ? { confidence: Number(picked.value) } : undefined;
+  let body;
+  if (t) body = { thread_id: t.id, text, fields };
+  else if (v.type === 'scope') body = { unit: state.unitId, text };
+  else if (v.type === 'block') body = { unit: state.unitId, anchor: { block: v.block }, text, fields };
+  else {
+    const a = v.anchor;
+    // A passage question always starts its own thread.
+    body = { unit: state.unitId, anchor: { block: a.block, quote: a.quote, prefix: a.prefix, suffix: a.suffix }, text };
+  }
+  const key = viewKey(v);
   const btn = els.compose.querySelector('button[type=submit]');
+  // Clear first: a live update may redraw the sidebar before the request returns.
+  els.composeText.value = '';
+  if (picked) picked.checked = false;
+  state.drafts.delete(key);
+  state.confDrafts.delete(key);
   btn.disabled = true;
   try {
-    // With a passage attached, the message starts its own thread; otherwise it joins the unit's thread.
-    const anchor = a ? { block: a.block, quote: a.quote, prefix: a.prefix, suffix: a.suffix } : null;
-    const t = await api('/api/messages', { unit: state.unitId, anchor, text });
-    els.composeText.value = '';
-    attachPassage(null);
-    getSelection().removeAllRanges();
-    upsertThread(t);
-    openThread(t.id);
+    const nt = await api('/api/messages', body);
+    if (v.type === 'passage') getSelection().removeAllRanges();
+    if (v.type === 'passage' && state.view === v) state.view = { type: 'thread', id: nt.id };
+    upsertThread(nt);
+    if (state.view?.type === 'thread' && state.view.id === nt.id) els.sideScroll.scrollTop = els.sideScroll.scrollHeight;
   } catch (err) {
     reportError(err);
+    state.drafts.set(key, text);
+    if (picked) state.confDrafts.set(key, picked.value);
+    if (state.view && viewKey(state.view) === key) {
+      els.composeText.value = text;
+      if (picked) picked.checked = true;
+    }
   } finally {
     btn.disabled = false;
   }
 });
 els.composeText.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) els.compose.requestSubmit();
-  if (ev.key === 'Escape' && state.pendingAnchor) attachPassage(null);
+  if (ev.key === 'Escape') els.composeText.blur();
 });
-els.composeUnquote.addEventListener('click', () => {
-  attachPassage(null);
-  els.composeText.focus();
+
+els.resolve.addEventListener('click', async () => {
+  const t = viewThread(state.view);
+  if (!t) return;
+  els.resolve.disabled = true;
+  try {
+    const { thread } = await api(`/api/threads/${encodeURIComponent(t.id)}/state`, { state: 'resolved' });
+    upsertThread(thread);
+  } catch (err) {
+    reportError(err);
+  } finally {
+    els.resolve.disabled = false;
+  }
 });
-els.toggle.addEventListener('click', () => setSide(!document.body.classList.contains('cx-side-open'), { remember: true }));
+
+els.back.addEventListener('click', () => {
+  const left = state.view;
+  showView(null);
+  if (left) els.threads.querySelector(`[data-key="${CSS.escape(viewKey(left))}"]`)?.focus();
+});
+els.toggle.addEventListener('click', () => {
+  setSide(!sideOpen(), { remember: true });
+  renderSide();
+});
 els.closeSide.addEventListener('click', () => {
   setSide(false, { remember: true });
+  setActive();
   els.toggle.focus();
 });
-// Esc closes the sidebar, unless it's being used to leave a text field (the composer handles its own Esc).
+// Esc goes back from a conversation to the list, then closes the sidebar. In a text field it only
+// leaves the field (the message box blurs itself).
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Escape' || (ev.target instanceof Element && ev.target.closest('textarea, input'))) return;
-  if (document.body.classList.contains('cx-side-open')) setSide(false, { remember: true });
+  if (!sideOpen()) return;
+  if (state.view && state.unitId) els.back.click();
+  else {
+    setSide(false, { remember: true });
+    setActive();
+  }
 });
 
 // Floating "Ask about this" button for selections.
@@ -783,14 +873,17 @@ window.addEventListener('scroll', () => (els.askSel.hidden = true), { passive: t
 els.askSel.addEventListener('mousedown', (ev) => ev.preventDefault());
 els.askSel.addEventListener('click', () => {
   els.askSel.hidden = true;
-  if (state.selAnchor) focusCompose(state.selAnchor);
+  if (!state.selAnchor) return;
+  const { rect, ...anchor } = state.selAnchor;
+  state.drafts.delete('passage'); // a new passage starts a new question
+  showView({ type: 'passage', anchor }, { focus: true });
 });
 
 els.content.addEventListener('click', (ev) => {
   const mark = ev.target.closest('mark.cx-mark');
   if (!mark || !getSelection().isCollapsed) return;
-  openSide();
-  openThread(mark.dataset.threadId);
+  const t = state.threads.get(mark.dataset.threadId);
+  if (t) showView(viewFor(t));
 });
 
 els.finishBtn.addEventListener('click', async () => {
@@ -800,8 +893,7 @@ els.finishBtn.addEventListener('click', async () => {
     els.finishNote.textContent = 'Marked done. zimone will prepare what comes next.';
     if (thread) {
       upsertThread(thread);
-      openSide();
-      openThread(thread.id);
+      showView({ type: 'scope' });
     }
   } catch (err) {
     reportError(err);
@@ -829,14 +921,14 @@ function connectStream() {
   };
   es.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.type === 'agent') {
+    if (msg.type === 'server') {
+      // A server of another zimone version serves another version of this page: load it.
+      if (state.serverVersion !== null && msg.version !== state.serverVersion) location.reload();
+      state.serverVersion = msg.version;
+    } else if (msg.type === 'agent') {
       state.agentOnline = msg.online;
       renderConn();
-      for (const t of state.threads.values()) {
-        if (t.status !== 'queued' && t.status !== 'delivered') continue;
-        if (blockBox(t)) renderBlockThread(t);
-        else replaceCard(t);
-      }
+      renderSide();
     } else if (msg.type === 'thread' && msg.thread.unit === state.unitId) upsertThread(msg.thread);
     else if (msg.type === 'unit' && msg.id === state.unitId) {
       loadUnit(state.unitId, { preserve: true }).then(() => toast(`zimone updated this ${term('unit')}`), reportError);

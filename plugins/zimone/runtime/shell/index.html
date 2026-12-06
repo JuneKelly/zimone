@@ -27,22 +27,27 @@
   <aside class="cx-side" id="cx-side" aria-label="Talk to zimone">
     <div class="cx-resize" id="cx-resize" role="separator" aria-orientation="vertical" aria-controls="cx-side" aria-label="Resize sidebar" tabindex="0" title="Drag to resize · double-click to reset"></div>
     <div class="cx-side-head">
-      <h2>Ask zimone</h2>
-      <button type="button" class="cx-close" id="cx-close-side" aria-label="Close sidebar" title="Close (Esc)">×</button>
+      <button type="button" class="cx-back" id="cx-back" title="All conversations (Esc)" hidden>‹ All conversations</button>
+      <h2 id="cx-side-title">Ask zimone</h2>
+      <button type="button" class="cx-close" id="cx-close-side" aria-label="Close sidebar" title="Close">×</button>
     </div>
-    <div class="cx-side-scroll">
+    <div class="cx-side-scroll" id="cx-side-scroll">
       <div class="cx-threads" id="cx-threads"></div>
       <p class="cx-empty" id="cx-threads-empty"></p>
+      <div class="cx-view" id="cx-view" hidden></div>
     </div>
-    <form class="cx-compose" id="cx-compose">
-      <div class="cx-attach" id="cx-compose-attach" hidden>
-        <span class="cx-attach-quote" id="cx-compose-quote"></span>
-        <button type="button" class="cx-close" id="cx-compose-unquote" aria-label="Remove passage" title="Remove passage (Esc)">×</button>
-      </div>
+    <form class="cx-compose" id="cx-compose" hidden>
+      <fieldset class="cx-conf" id="cx-compose-conf" hidden>
+        <legend id="cx-compose-conf-legend">How sure are you?</legend>
+        <label><input type="radio" name="cx-conf" value="1">Guessing</label>
+        <label><input type="radio" name="cx-conf" value="2">Fairly sure</label>
+        <label><input type="radio" name="cx-conf" value="3">Certain</label>
+      </fieldset>
       <textarea id="cx-compose-text" rows="2" aria-label="Message to zimone"></textarea>
       <div class="cx-row">
         <button type="submit" class="cx-btn">Send</button>
         <span class="cx-hint">⌘↵ to send</span>
+        <button type="button" class="cx-btn cx-btn-quiet cx-resolve" id="cx-resolve" title="Finish this check; zimone will summarise how it went" hidden>Resolve</button>
       </div>
     </form>
   </aside>

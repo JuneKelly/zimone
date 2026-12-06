@@ -4,6 +4,17 @@ What each version of the plugin gave its users. Installed users get a change onl
 `version` in `plugins/zimone/.claude-plugin/plugin.json` is bumped; see the `version-bump` skill.
 Add an entry with each bump.
 
+## 0.8.0
+
+- **Contents rail.** A strip of marks in a unit's left margin maps it: a line per heading, a dot
+  per check showing whether you've answered it, and the section you're reading highlighted.
+  Hover over it, tab into it or tap it for the list of sections, and pick one to jump there. On
+  narrow screens it shrinks into the margin and opens as a panel from the left. Units with no
+  `##` heading don't show it.
+- **Section links.** `/u/<unit>#<block-id>` opens a unit at that block.
+- **Upgrading:** no migration is needed. Run `/zimone:open` in the workbook after updating: it
+  replaces the old server, and an open page reloads itself.
+
 ## 0.7.0
 
 - **Conversations as a list.** The sidebar lists your conversations: the unit's own, then
